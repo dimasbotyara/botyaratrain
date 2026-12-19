@@ -93,7 +93,7 @@ class UI:
 
         base_col = (36, 46, 68) if not danger else (58, 34, 40)
         if hover:
-            base_col = R.mix(base_col, accent, 0.28) if enabled else base_col
+            base_col = R.lerp_color(base_col, accent, 0.28) if enabled else base_col
         if not enabled:
             base_col = (26, 30, 42)
             accent = (72, 80, 96)
@@ -453,7 +453,7 @@ class UI:
         if train.tow_truck.active:
             alerts.append((train.tow_truck.get_status_text(), (255, 214, 120), "", False))
 
-        y = 66
+        y = 100
         for text, color, hint, blink in alerts:
             if blink and (pygame.time.get_ticks() // 400) % 2 == 0:
                 continue

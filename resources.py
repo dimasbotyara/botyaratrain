@@ -166,6 +166,9 @@ def lerp_color(c1, c2, t):
 
 
 def mix(*colors):
+    """Среднее нескольких цветов. mix(a, b, 0.3) — тоже работает (как lerp)."""
+    if len(colors) == 3 and isinstance(colors[2], float):
+        return lerp_color(colors[0], colors[1], colors[2])
     n = len(colors)
     return (sum(c[0] for c in colors) // n,
             sum(c[1] for c in colors) // n,
