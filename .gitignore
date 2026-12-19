@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Сохранения игры
+saves/
+*.save.json
+
+# Превью-скриншоты (генерируются локально)
+screenshots/

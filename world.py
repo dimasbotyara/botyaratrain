@@ -1,571 +1,607 @@
-"""Мир с поддержкой дня/ночи, мостов и туннелей"""
-import pygame
-import random
+"""Мир: небо, параллакс, земля, декорации, фонари."""
 import math
+import random
+import pygame
+
 from config import *
+import resources as R
+import localization as L
 
 
-class WorldObject:
-    def __init__(self, local_x, obj_type, biome, variant=0):
-        self.local_x = local_x
-        self.type = obj_type
-        self.biome = biome
-        self.variant = variant
-        self.y_offset = random.uniform(-5, 5)
+# ──────────────────────────────────────────────
+#  Наборы спрайтов по биомам
+# ──────────────────────────────────────────────
+TREES = {
+    'forest': ['treePine', 'treeLong', 'treeSmall_green1', 'treeSmall_green2',
+               'treeSmall_green3', 'treeOrange', 'treeLongOrange'],
+    'winter': ['treePineSnow', 'treeSnow', 'treeLongSnow', 'treePineFrozen', 'treeFrozen'],
+    'desert': ['cactus1', 'cactus2', 'cactus3', 'treePalm', 'treeSmall_orange2'],
+    'swamp': ['treeDead', 'treeDead', 'treeLongOrange', 'treeSmall_orange1'],
+    'mountains': ['treePine', 'treeSmall_green1', 'treePine', 'treeSmall_green2'],
+}
+BUSHES = {
+    'forest': ['bush1', 'bush2', 'bushAlt1', 'bushAlt2', 'bush3'],
+    'winter': ['bushAlt1', 'bushAlt2', 'bush3'],
+    'desert': ['bushOrange1', 'bushOrange2', 'bushOrange3'],
+    'swamp': ['bush2', 'bushAlt3', 'bush4'],
+    'mountains': ['bushAlt1', 'bush3'],
+}
+HOUSES = {
+    'forest': ['house1', 'houseSmall1', 'houseSmall2'],
+    'winter': ['houseAlt1', 'houseSmallAlt2'],
+    'desert': ['house2', 'houseSmallAlt1'],
+    'swamp': ['houseSmallAlt2', 'houseSmall1'],
+    'mountains': ['houseAlt2', 'towerSmall'],
+}
+TREE_HEIGHTS = {
+    'forest': (120, 210),
+    'winter': (110, 195),
+    'desert': (90, 165),
+    'swamp': (95, 175),
+    'mountains': (100, 185),
+}
+
+_tinted_cache = {}
+_gradient_cache = {}
+
+
+def tinted(name, color, height=None, alpha=255):
+    key = (name, tuple(color), height, alpha)
+    img = _tinted_cache.get(key)
+    if img is None:
+        base = R.sprite(name, height).copy()
+        base.fill((255, 255, 255), special_flags=pygame.BLEND_RGB_MAX)
+        base.fill(tuple(color), special_flags=pygame.BLEND_RGB_MULT)
+        if alpha < 255:
+            base.set_alpha(alpha)
+        _tinted_cache[key] = base
+        img = base
+    return img
+
+
+def _gradient_surface(height, top, bottom, key):
+    """Кэшированный вертикальный градиент (по 6-битным цветам)."""
+    gkey = (height, key)
+    surf = _gradient_cache.get(gkey)
+    if surf is None:
+        surf = pygame.Surface((8, height))
+        for y in range(height):
+            t = y / max(1, height - 1)
+            surf.set_at((0, y), R.lerp_color(top, bottom, t))
+            pygame.draw.line(surf, R.lerp_color(top, bottom, t), (0, y), (8, y))
+        if len(_gradient_cache) > 96:
+            _gradient_cache.clear()
+        _gradient_cache[gkey] = surf
+    return surf
 
 
 class World:
-    def __init__(self, loop_route):
-        self.route = loop_route
+    def __init__(self, route):
+        self.route = route
+        self.loop_length = route.loop_length
+        self.time = 0.0
         self.objects = []
+        self.foreground = []
+        self.lamps = []
         self.clouds = []
-        self.mountains_bg = []
         self.stars = []
-        self.loop_length = loop_route.loop_length
-        self.generate()
-    
-    def generate(self):
-        """Генерация объектов для одного кольца"""
+        self.blocked = []
+        for gap, kind, offset, length in STRUCTURE_LAYOUT:
+            start = 500 + gap * STATION_SPACING + offset
+            self.blocked.append((start - 110, start + length + 110))
+        self._generate()
+
+    def _blocked(self, x):
+        lx = x % self.loop_length
+        for a, b in self.blocked:
+            if a <= lx <= b:
+                return True
+        # не застраиваем платформы станций
+        for st in self.route.station_positions:
+            if abs(lx - st) < 250:
+                return True
+        return False
+
+    # ══════════════════════════════════════════
+    #  Генерация (детерминированная)
+    # ══════════════════════════════════════════
+    def _generate(self):
+        rnd = random.Random(20240117)
         x = 0
         while x < self.loop_length:
             biome = self.route.get_biome_at(x)
-            
-            if biome == 'desert':
-                if random.random() < 0.025:
-                    self.objects.append(WorldObject(x, 'cactus', biome, random.randint(0, 2)))
-            elif biome == 'swamp':
-                if random.random() < 0.06:
-                    self.objects.append(WorldObject(x, 'tree', biome, random.randint(0, 1)))
-                if random.random() < 0.04:
-                    self.objects.append(WorldObject(x, 'bush', biome))
-            else:
-                if random.random() < 0.05:
-                    self.objects.append(WorldObject(x, 'tree', biome, random.randint(0, 2)))
-                if random.random() < 0.03:
-                    self.objects.append(WorldObject(x, 'bush', biome))
-            
-            if random.random() < 0.015:
-                self.objects.append(WorldObject(x, 'rock', biome, random.randint(0, 1)))
-            if random.random() < 0.01:
-                self.objects.append(WorldObject(x, 'pole', biome))
-            if random.random() < 0.004:
-                self.objects.append(WorldObject(x, 'house', biome))
-            
-            x += random.randint(40, 100)
-        
-        # Облака
-        for _ in range(200):
+            density = BIOMES[biome]['tree_density']
+            r = rnd.random()
+            if self._blocked(x):
+                x += rnd.uniform(55, 110)
+                continue
+
+            if r < density * 3.4:
+                sprite_name = rnd.choice(TREES[biome])
+                hmin, hmax = TREE_HEIGHTS[biome]
+                height = rnd.uniform(hmin, hmax)
+                self.objects.append({
+                    'kind': 'tree', 'sprite': sprite_name, 'x': x, 'height': height,
+                    'y': GROUND_Y + rnd.uniform(-2, 3), 'flip': rnd.random() < 0.35,
+                    'far': rnd.random() < 0.30,
+                })
+            elif r < density * 3.4 + 0.05:
+                self.objects.append({
+                    'kind': 'bush', 'sprite': rnd.choice(BUSHES[biome]), 'x': x,
+                    'height': rnd.uniform(26, 52), 'y': GROUND_Y + rnd.uniform(2, 12),
+                    'flip': rnd.random() < 0.5, 'far': False,
+                })
+            elif r < density * 3.4 + 0.062:
+                self.objects.append({
+                    'kind': 'house', 'sprite': rnd.choice(HOUSES[biome]), 'x': x,
+                    'height': rnd.uniform(100, 165), 'y': GROUND_Y + rnd.uniform(0, 6),
+                    'flip': rnd.random() < 0.5, 'far': rnd.random() < 0.55,
+                })
+            elif r < density * 3.4 + 0.072:
+                self.objects.append({
+                    'kind': 'prop', 'sprite': rnd.choice(['fence', 'fenceIron']),
+                    'x': x, 'height': rnd.uniform(34, 52), 'y': GROUND_Y + rnd.uniform(1, 6),
+                    'flip': rnd.random() < 0.5, 'far': False,
+                })
+            if biome == 'desert' and rnd.random() < 0.0009:
+                self.objects.append({'kind': 'house', 'sprite': 'pyramid', 'x': x,
+                                     'height': rnd.uniform(140, 200), 'y': GROUND_Y + 4,
+                                     'flip': False, 'far': True})
+
+            x += rnd.uniform(55, 130)
+
+        # деревья вокруг станций (ансамбли)
+        for st_x in self.route.station_positions:
+            for _ in range(8):
+                dx = rnd.choice([-1, 1]) * rnd.uniform(330, 1150)
+                lx = (st_x + dx) % self.loop_length
+                if self._blocked(lx):
+                    continue
+                biome = self.route.get_biome_at(lx)
+                self.objects.append({
+                    'kind': 'tree', 'sprite': rnd.choice(TREES[biome]),
+                    'x': lx, 'height': rnd.uniform(120, 190), 'y': GROUND_Y + 2,
+                    'flip': rnd.random() < 0.5, 'far': False})
+
+        # передний план
+        x = 0
+        while x < self.loop_length:
+            biome = self.route.get_biome_at(x)
+            if rnd.random() < 0.55 and not self._blocked(x):
+                self.foreground.append({
+                    'sprite': rnd.choice(BUSHES[biome]), 'x': x,
+                    'height': rnd.uniform(46, 92), 'flip': rnd.random() < 0.5})
+            x += rnd.uniform(700, 1900)
+
+        # фонари возле станций
+        for i, st_x in enumerate(self.route.station_positions):
+            side_offset = 0
+            k = 0
+            for direction in (-1, 1):
+                pos = 140
+                while pos < LAMP_ZONE:
+                    lx = (st_x + direction * pos) % self.loop_length
+                    self.lamps.append({
+                        'x': lx, 'broken': (k + i) % 7 == 3,
+                        'flicker': rnd.random() * math.tau,
+                        'index': len(self.lamps),
+                    })
+                    pos += LAMP_SPACING
+                    k += 1
+
+        # облака (широкий слой)
+        for i in range(22):
             self.clouds.append({
-                'x': random.uniform(-500, SCREEN_WIDTH + 500),
-                'y': random.uniform(30, 150),
-                'w': random.uniform(80, 200),
-                'h': random.uniform(25, 50),
-                'speed': random.uniform(0.03, 0.12),
+                'x': rnd.uniform(0, 3600), 'y': rnd.uniform(30, 210),
+                'h': rnd.uniform(55, 130), 'speed': rnd.uniform(3, 11),
+                'sprite': 'cloud%d' % rnd.randint(1, 8), 'parallax': rnd.uniform(0.05, 0.14),
             })
-        
-        # Горы
-        for i in range(400):
-            self.mountains_bg.append({
-                'x': i * 200 + random.uniform(-50, 50),
-                'height': random.uniform(80, 200),
-                'width': random.uniform(150, 350),
-            })
-        
-        # Звёзды (для ночи)
-        for _ in range(150):
+
+        for _ in range(120):
             self.stars.append({
-                'x': random.uniform(0, SCREEN_WIDTH),
-                'y': random.uniform(10, 250),
-                'size': random.uniform(1, 3),
-                'twinkle_offset': random.uniform(0, math.pi * 2),
+                'x': rnd.uniform(0, SCREEN_WIDTH),
+                'y': rnd.uniform(8, GROUND_Y - 260),
+                'r': rnd.choice([1, 1, 1, 2]),
+                'phase': rnd.uniform(0, math.tau),
             })
-    
-    def update(self):
-        for cloud in self.clouds:
-            cloud['x'] += cloud['speed']
-            if cloud['x'] > SCREEN_WIDTH + 300:
-                cloud['x'] = -300
-    
-    def get_biome_at(self, world_x):
-        return self.route.get_biome_at(world_x)
-    
-    def get_biome_data(self, world_x):
-        return self.route.get_biome_data(world_x)
-    
-    def get_sky_color(self, biome_data, time_ratio):
-        """Получить цвет неба в зависимости от времени суток"""
-        day_color = biome_data['sky_color']
-        night_color = biome_data.get('sky_night', (15, 20, 40))
-        
-        # Определяем фазу дня
-        if SUNRISE_START <= time_ratio < SUNRISE_END:
-            # Рассвет
-            t = (time_ratio - SUNRISE_START) / (SUNRISE_END - SUNRISE_START)
-            sunrise_color = (255, 180, 120)
-            if t < 0.5:
-                return self._lerp_color(night_color, sunrise_color, t * 2)
+
+    def update(self, dt=1.0):
+        self.time += dt
+
+    # ══════════════════════════════════════════
+    #  Время суток
+    # ══════════════════════════════════════════
+    def day_factor(self, t):
+        """1 — день, 0 — глубокая ночь. Плавные переходы."""
+        t = t % 1.0
+        if t < SUNRISE_START or t >= SUNSET_END:
+            return 0.0
+        if t < SUNRISE_END:
+            x = (t - SUNRISE_START) / (SUNRISE_END - SUNRISE_START)
+            return x * x * (3 - 2 * x)
+        if t < SUNSET_START:
+            return 1.0
+        x = (t - SUNSET_START) / (SUNSET_END - SUNSET_START)
+        return 1.0 - x * x * (3 - 2 * x)
+
+    def night_factor(self, t):
+        return 1.0 - self.day_factor(t)
+
+    def twilight_factor(self, t):
+        """Тёплый оттенок на рассвете/закате (0..1)."""
+        t = t % 1.0
+        d = self.day_factor(t)
+        if d <= 0.02 or d >= 0.98:
+            return 0.0
+        return math.sin(d * math.pi) * 0.9
+
+    def is_night(self, t):
+        return self.day_factor(t) < 0.5
+
+    def clock_text(self, t):
+        total_minutes = int((t % 1.0) * 24 * 60)
+        return "%02d:%02d" % (total_minutes // 60, total_minutes % 60)
+
+    def sky_colors(self, t, camera_x):
+        day = self.day_factor(t)
+        top = self.route.blend_color(camera_x + SCREEN_WIDTH / 2, 'sky_top')
+        bottom = self.route.blend_color(camera_x + SCREEN_WIDTH / 2, 'sky_color')
+
+        # ночь — общий синий тон для всех биомов
+        night_top = (6, 10, 24)
+        night_bottom = (16, 24, 46)
+
+        # рассвет/закат — тёплые оттенки
+        warm = self.twilight_factor(t)
+        c_top = R.lerp_color(night_top, top, day)
+        c_bottom = R.lerp_color(night_bottom, bottom, day)
+        if warm > 0:
+            c_top = R.lerp_color(c_top, (196, 118, 92), warm * 0.19)
+            c_bottom = R.lerp_color(c_bottom, (255, 176, 118), warm * 0.34)
+        return c_top, c_bottom
+
+    # ══════════════════════════════════════════
+    #  Фон
+    # ══════════════════════════════════════════
+    def draw_background(self, surface, camera_x, t):
+        day = self.day_factor(t)
+        night = 1.0 - day
+        top, bottom = self.sky_colors(t, camera_x)
+        key = (int(top[0]) >> 2, int(top[1]) >> 2, int(top[2]) >> 2,
+               int(bottom[0]) >> 2, int(bottom[1]) >> 2, int(bottom[2]) >> 2)
+        grad = _gradient_surface(GROUND_Y + 20, top, bottom, str(key))
+        surface.blit(pygame.transform.scale(grad, (SCREEN_WIDTH, GROUND_Y + 20)), (0, 0))
+
+        # звёзды
+        if night > 0.04:
+            self._draw_stars(surface, night, t)
+
+        # солнце / луна
+        self._draw_celestial(surface, t, camera_x, day)
+
+        # облака
+        self._draw_clouds(surface, camera_x, t, day)
+
+        # горы / холмы (параллакс, спрайты Kenney)
+        biome = self.route.get_biome_at(camera_x + SCREEN_WIDTH / 2)
+        fog = R.lerp_color(bottom, (255, 255, 255), 0.16)
+        far_col = R.lerp_color(R.mix(bottom, (168, 178, 196)), (30, 40, 70), night * 0.72)
+        mid_col = R.lerp_color(R.mix(bottom, BIOMES[biome]['ground_color2']),
+                               (22, 30, 54), night * 0.66)
+        near_col = R.lerp_color(BIOMES[biome]['ground_color2'], (16, 22, 40), night * 0.55)
+
+        self._draw_layer(surface, 'bg_mountains', camera_x * 0.05, GROUND_Y - 42,
+                         int(300 * (1.0 + 0.05 * math.sin(camera_x * 0.0002))), far_col)
+        self._draw_layer(surface, 'bg_hills', camera_x * 0.11, GROUND_Y - 8, 210, mid_col)
+        self._draw_layer(surface, 'bg_hillsLarge', camera_x * 0.2, GROUND_Y + 6, 150, near_col)
+
+        # легкая дымка у горизонта
+        haze = pygame.Surface((SCREEN_WIDTH, 60), pygame.SRCALPHA)
+        for i in range(60):
+            a = int(52 * (1 - i / 60))
+            pygame.draw.line(haze, R.with_alpha(fog, a), (0, i), (SCREEN_WIDTH, i))
+        surface.blit(haze, (0, GROUND_Y - 58))
+
+    def _draw_layer(self, surface, name, offset, base_y, height, color):
+        img = tinted(name, color, height)
+        w = img.get_width()
+        start = -int(offset) % w - w
+        x = start
+        while x < SCREEN_WIDTH + w:
+            surface.blit(img, (x, base_y - img.get_height()))
+            x += w
+
+    def _draw_stars(self, surface, night, t):
+        for st in self.stars:
+            tw = 0.6 + 0.4 * math.sin(self.time * 0.03 + st['phase'])
+            v = int(238 * night * tw)
+            if v <= 8:
+                continue
+            col = (v, v, min(255, v + 18))
+            pygame.draw.circle(surface, col, (int(st['x']), int(st['y'])), st['r'])
+            if st['r'] > 1 and v > 60:
+                R.draw_glow(surface, (int(st['x']), int(st['y'])), 4,
+                            (200, 210, 255), int(v * 0.5))
+
+    def _draw_celestial(self, surface, t, camera_x, day, which='both'):
+        t = t % 1.0
+        if which != 'moon' and SUNRISE_START - 0.03 <= t <= SUNSET_END + 0.03:
+            p = (t - SUNRISE_START) / (SUNSET_END - SUNRISE_START)
+            p = max(0.0, min(1.0, p))
+            x = SCREEN_WIDTH * 0.12 + p * SCREEN_WIDTH * 0.76
+            y = GROUND_Y - 150 - math.sin(p * math.pi) * 220
+            tint = R.lerp_color((255, 214, 140), (255, 246, 206), math.sin(p * math.pi))
+            R.draw_glow(surface, (int(x), int(y)), 130, tint, 90)
+            img = tinted('sun', tint, 96)
+            surface.blit(img, (x - img.get_width() / 2, y - img.get_height() / 2))
+        if which != 'sun' and (t >= SUNSET_START or t <= SUNRISE_START):
+            if t >= SUNSET_START:
+                p = (t - SUNSET_START) / (1.0 - SUNSET_START + SUNRISE_START)
             else:
-                return self._lerp_color(sunrise_color, day_color, (t - 0.5) * 2)
-        elif SUNRISE_END <= time_ratio < SUNSET_START:
-            # День
-            return day_color
-        elif SUNSET_START <= time_ratio < SUNSET_END:
-            # Закат
-            t = (time_ratio - SUNSET_START) / (SUNSET_END - SUNSET_START)
-            sunset_color = (255, 140, 80)
-            if t < 0.5:
-                return self._lerp_color(day_color, sunset_color, t * 2)
-            else:
-                return self._lerp_color(sunset_color, night_color, (t - 0.5) * 2)
-        else:
-            # Ночь
-            return night_color
-    
-    def _lerp_color(self, c1, c2, t):
-        """Линейная интерполяция между цветами"""
-        return tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
-    
-    def is_night(self, time_ratio):
-        """Проверка, ночь ли сейчас"""
-        return time_ratio < SUNRISE_START or time_ratio >= SUNSET_END
-    
-    def draw_background(self, surface, camera_x, time_ratio):
-        center_x = camera_x + SCREEN_WIDTH // 2
-        biome = self.get_biome_data(center_x)
-        train_y = SCREEN_HEIGHT - TRAIN_Y_OFFSET
-        
-        is_night = self.is_night(time_ratio)
-        sky_color = self.get_sky_color(biome, time_ratio)
-        
-        # === Градиентное небо ===
-        sky_bottom = tuple(min(255, c + 30) for c in sky_color)
-        for y in range(0, train_y + 10):
-            ratio = y / (train_y + 10)
-            color = self._lerp_color(sky_color, sky_bottom, ratio)
-            pygame.draw.line(surface, color, (0, y), (SCREEN_WIDTH, y))
-        
-        # === Звёзды (ночью) ===
-        if is_night:
-            self._draw_stars(surface, time_ratio)
-        
-        # === Луна или Солнце ===
-        self._draw_celestial_body(surface, time_ratio, biome)
-        
-        # === Горы ===
-        self._draw_mountains(surface, camera_x, biome, train_y, time_ratio)
-        
-        # === Облака ===
-        if not is_night or time_ratio > SUNSET_END - 0.05:
-            self._draw_clouds(surface, camera_x, self.get_biome_at(center_x), time_ratio)
-    
-    def _draw_stars(self, surface, time_ratio):
-        # Яркость звёзд
-        if time_ratio < SUNRISE_START:
-            alpha = 1.0
-        elif time_ratio < SUNRISE_END:
-            alpha = 1.0 - (time_ratio - SUNRISE_START) / (SUNRISE_END - SUNRISE_START)
-        elif time_ratio >= SUNSET_END:
-            alpha = 1.0
-        elif time_ratio >= SUNSET_START:
-            alpha = (time_ratio - SUNSET_START) / (SUNSET_END - SUNSET_START)
-        else:
-            alpha = 0
-        
-        if alpha <= 0:
+                p = (t + 1.0 - SUNSET_START) / (1.0 - SUNSET_START + SUNRISE_START)
+            p = max(0.0, min(1.0, p))
+            x = SCREEN_WIDTH * 0.14 + p * SCREEN_WIDTH * 0.72
+            y = GROUND_Y - 210 - math.sin(p * math.pi) * 190
+            mx, my = int(x), int(y)
+            R.draw_glow(surface, (mx, my), 120, (150, 172, 224), 34)
+            R.draw_glow(surface, (mx, my), 60, (206, 218, 250), 30)
+            pygame.draw.circle(surface, (246, 249, 255), (mx, my), 27)
+            pygame.draw.circle(surface, (222, 229, 244), (mx, my), 27, 2)
+            for dx_, dy_, r_ in ((-9, -8, 6), (8, -3, 4), (-4, 9, 7), (12, 10, 3), (2, -13, 3)):
+                pygame.draw.circle(surface, (214, 222, 240), (mx + dx_, my + dy_), r_)
+            pygame.draw.circle(surface, (251, 253, 255), (mx - 10, my - 12), 7)
+
+    def draw_night_sky(self, surface, t):
+        """Звёзды и луна поверх ночного затемнения — чтобы не тускнели."""
+        day = self.day_factor(t)
+        night = 1.0 - day
+        if night <= 0.04:
             return
-        
-        frame = pygame.time.get_ticks() / 1000
-        
-        for star in self.stars:
-            # Мерцание
-            twinkle = 0.5 + 0.5 * math.sin(frame * 2 + star['twinkle_offset'])
-            brightness = int(255 * alpha * twinkle)
-            
-            color = (brightness, brightness, min(255, brightness + 30))
-            pygame.draw.circle(surface, color, 
-                             (int(star['x']), int(star['y'])), 
-                             max(1, int(star['size'] * twinkle)))
-    
-    def _draw_celestial_body(self, surface, time_ratio, biome):
-        # Позиция солнца/луны по дуге
-        if SUNRISE_START <= time_ratio < SUNSET_END:
-            # Солнце
-            t = (time_ratio - SUNRISE_START) / (SUNSET_END - SUNRISE_START)
-            x = SCREEN_WIDTH * 0.1 + t * SCREEN_WIDTH * 0.8
-            y = 250 - math.sin(t * math.pi) * 200
-            
-            # Цвет солнца
-            if time_ratio < SUNRISE_END:
-                sun_color = (255, 180, 100)
-            elif time_ratio > SUNSET_START:
-                sun_color = (255, 140, 80)
-            else:
-                sun_color = (255, 240, 180)
-            
-            # Свечение
-            for r in range(60, 0, -5):
-                alpha = max(5, 40 - r // 2)
-                glow = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
-                pygame.draw.circle(glow, (*sun_color, alpha), (r, r), r)
-                surface.blit(glow, (int(x) - r, int(y) - r))
-            
-            pygame.draw.circle(surface, sun_color, (int(x), int(y)), 35)
-        else:
-            # Луна
-            if time_ratio >= SUNSET_END:
-                t = (time_ratio - SUNSET_END) / (1.0 - SUNSET_END + SUNRISE_START)
-            else:
-                t = (time_ratio + 1.0 - SUNSET_END) / (1.0 - SUNSET_END + SUNRISE_START)
-            
-            x = SCREEN_WIDTH * 0.1 + t * SCREEN_WIDTH * 0.8
-            y = 200 - math.sin(t * math.pi) * 150
-            
-            # Луна с кратерами
-            moon_color = (230, 230, 220)
-            pygame.draw.circle(surface, moon_color, (int(x), int(y)), 30)
-            
-            # Кратеры
-            crater_color = (200, 200, 190)
-            pygame.draw.circle(surface, crater_color, (int(x) - 8, int(y) - 5), 6)
-            pygame.draw.circle(surface, crater_color, (int(x) + 10, int(y) + 8), 4)
-            pygame.draw.circle(surface, crater_color, (int(x) + 5, int(y) - 10), 3)
-            
-            # Свечение луны
-            glow = pygame.Surface((80, 80), pygame.SRCALPHA)
-            pygame.draw.circle(glow, (200, 200, 255, 20), (40, 40), 40)
-            surface.blit(glow, (int(x) - 40, int(y) - 40))
-    
-    def _draw_mountains(self, surface, camera_x, biome, base_y, time_ratio):
-        parallax = 0.12
-        is_night = self.is_night(time_ratio)
-        brightness = 0.4 if is_night else 1.0
-        
-        for mt in self.mountains_bg:
-            sx = mt['x'] - camera_x * parallax
-            sx = sx % (SCREEN_WIDTH * 4) - SCREEN_WIDTH
-            
-            if sx < -mt['width'] or sx > SCREEN_WIDTH + mt['width']:
+        self._draw_stars(surface, night, t)
+        self._draw_celestial(surface, t, 0.0, day, which='moon')
+
+    def _draw_clouds(self, surface, camera_x, t, day):
+        period = 3600.0
+        for c in self.clouds:
+            x = (c['x'] - camera_x * c['parallax'] + self.time * c['speed'] * 0.12) % period
+            if x > SCREEN_WIDTH + 300:
                 continue
-            
-            base_color = biome['ground_color']
-            color = tuple(int(min(255, (c + 50) * brightness)) for c in base_color)
-            
-            points = [
-                (sx, base_y),
-                (sx + mt['width'] * 0.5, base_y - mt['height']),
-                (sx + mt['width'], base_y),
-            ]
-            pygame.draw.polygon(surface, color, [(int(p[0]), int(p[1])) for p in points])
-            
-            if mt['height'] > 130:
-                peak = (sx + mt['width'] * 0.5, base_y - mt['height'])
-                snow_pts = [
-                    peak,
-                    (peak[0] - mt['width'] * 0.07, peak[1] + mt['height'] * 0.18),
-                    (peak[0] + mt['width'] * 0.07, peak[1] + mt['height'] * 0.18),
-                ]
-                snow_color = (235, 240, 250) if not is_night else (180, 185, 200)
-                pygame.draw.polygon(surface, snow_color,
-                                  [(int(p[0]), int(p[1])) for p in snow_pts])
-    
-    def _draw_clouds(self, surface, camera_x, biome_key, time_ratio):
-        is_night = self.is_night(time_ratio)
-        
-        for cloud in self.clouds:
-            sx = cloud['x']
-            if sx < -cloud['w'] or sx > SCREEN_WIDTH + cloud['w']:
+            img = R.sprite(c['sprite'], c['h'])
+            col = (255, 255, 255) if day > 0.4 else (150, 158, 182)
+            if day < 0.98:
+                img = tinted(c['sprite'], R.lerp_color((120, 132, 164), (255, 255, 255), day),
+                             c['h'])
+            surface.blit(img, (x, c['y']))
+
+    # ══════════════════════════════════════════
+    #  Земля и рельсы
+    # ══════════════════════════════════════════
+    def draw_ground(self, surface, camera_x, t, structures, night=0.0):
+        centre = camera_x + SCREEN_WIDTH / 2
+        ground_c = self.route.blend_color(centre, 'ground_color')
+        ground_c2 = self.route.blend_color(centre, 'ground_color2')
+        biome = self.route.get_biome_at(centre)
+
+        # вода под мостами
+        spans = []
+        for s in structures:
+            if s.type == 'bridge':
+                spans.append(s)
+                s.draw_water(surface, camera_x, self.time, 1.0 - night * 0.45)
+
+        # полосы земли, исключая пролёты мостов
+        rects = []
+        last = 0
+        for s in sorted(spans, key=lambda s: s.x):
+            x0 = int(s.x - camera_x)
+            x1 = int(s.end_x - camera_x)
+            if x0 > last:
+                rects.append((last, x0))
+            last = max(last, x1)
+        if last < SCREEN_WIDTH:
+            rects.append((last, SCREEN_WIDTH))
+
+        for (x0, x1) in rects:
+            if x1 <= x0:
                 continue
-            
-            if is_night:
-                alpha = 60
-                cloud_color = (100, 105, 120, alpha)
-            elif time_ratio < SUNRISE_END or time_ratio > SUNSET_START:
-                alpha = 180
-                cloud_color = (255, 200, 180, alpha)
+            w = x1 - x0
+            pygame.draw.rect(surface, ground_c, (x0, GROUND_Y, w, SCREEN_HEIGHT - GROUND_Y))
+            pygame.draw.rect(surface, ground_c2, (x0, GROUND_Y + 26, w,
+                                                  SCREEN_HEIGHT - GROUND_Y - 26))
+            # кромка
+            pygame.draw.rect(surface, R.shade(ground_c, 1.14), (x0, GROUND_Y, w, 4))
+            # текстура
+            self._ground_texture(surface, x0, x1, biome, ground_c, ground_c2)
+            # склон/насыпь под рельсами
+            pygame.draw.rect(surface, R.shade(ground_c2, 0.82), (x0, GROUND_Y + 4, w, 8))
+
+        # глубина: затемнение к низу экрана
+        depth = pygame.Surface((SCREEN_WIDTH, 90), pygame.SRCALPHA)
+        for i in range(90):
+            a = int(70 * (i / 90) ** 1.6)
+            pygame.draw.line(depth, (10, 16, 12, a), (0, i), (SCREEN_WIDTH, i))
+        surface.blit(depth, (0, SCREEN_HEIGHT - 90))
+
+        self._draw_rails(surface, camera_x, spans)
+
+    def _ground_texture(self, surface, x0, x1, biome, c1, c2):
+        step = 46
+        start = (x0 // step) * step
+        for gx in range(start, x1 + step, step):
+            if gx < x0:
+                continue
+            seed = (gx * 2654435761) & 0xffff
+            rnd = random.Random(seed)
+            if biome == 'winter':
+                for _ in range(2):
+                    dx = rnd.randint(0, step)
+                    dy = rnd.randint(6, 100)
+                    pygame.draw.circle(surface, (250, 253, 255),
+                                       (gx + dx, GROUND_Y + dy), rnd.choice([1, 1, 2]))
+            elif biome == 'desert':
+                pygame.draw.arc(surface, R.shade(c2, 1.1),
+                                (gx, GROUND_Y + 18 + rnd.randint(0, 50), step, 15),
+                                math.pi * 0.15, math.pi * 0.85, 2)
+            elif biome == 'swamp':
+                pygame.draw.ellipse(surface, R.shade(c2, 0.78),
+                                    (gx + rnd.randint(0, 20), GROUND_Y + 40 + rnd.randint(0, 40),
+                                     rnd.randint(24, 50), 10))
             else:
-                alpha = 180
-                if biome_key == 'swamp':
-                    cloud_color = (180, 185, 175, alpha)
-                else:
-                    cloud_color = (255, 255, 255, alpha)
-            
-            cloud_surf = pygame.Surface((int(cloud['w'] + 40), int(cloud['h'] * 2 + 20)), pygame.SRCALPHA)
-            cx = (cloud['w'] + 40) / 2
-            cy = cloud['h'] + 10
-            
-            for dx, dy, r in [(-20, 0, cloud['h'] * 0.7), (0, -5, cloud['h'] * 0.9),
-                              (25, 0, cloud['h'] * 0.6), (10, 5, cloud['h'] * 0.5),
-                              (-10, 3, cloud['h'] * 0.55)]:
-                pygame.draw.circle(cloud_surf, cloud_color,
-                                 (int(cx + dx), int(cy + dy)), int(max(5, r)))
-            surface.blit(cloud_surf, (int(sx), int(cloud['y'])))
-    
-    def draw_ground(self, surface, camera_x, train_y, time_ratio, structures=None):
-        center_x = camera_x + SCREEN_WIDTH // 2
-        biome = self.get_biome_data(center_x)
-        ground_y = train_y + 15
-        is_night = self.is_night(time_ratio)
-        brightness = 0.5 if is_night else 1.0
-        
-        def apply_br(color):
-            return tuple(int(c * brightness) for c in color)
-        
-        # Проверяем, есть ли мост в видимой области
-        on_bridge_areas = []
-        if structures:
-            for struct in structures:
-                if struct.type == 'bridge':
-                    start_sx = struct.x - camera_x
-                    end_sx = struct.end_x - camera_x
-                    on_bridge_areas.append((start_sx, end_sx))
-        
-        # Основная земля (с пропусками для мостов)
-        if on_bridge_areas:
-            # Рисуем землю с пропусками
-            last_x = 0
-            for start_sx, end_sx in sorted(on_bridge_areas):
-                if start_sx > last_x:
-                    pygame.draw.rect(surface, apply_br(biome['ground_color']),
-                                   (last_x, ground_y, start_sx - last_x, SCREEN_HEIGHT - ground_y))
-                    pygame.draw.rect(surface, apply_br(biome['ground_color2']),
-                                   (last_x, ground_y + 25, start_sx - last_x, SCREEN_HEIGHT - ground_y - 25))
-                last_x = end_sx
-            if last_x < SCREEN_WIDTH:
-                pygame.draw.rect(surface, apply_br(biome['ground_color']),
-                               (last_x, ground_y, SCREEN_WIDTH - last_x, SCREEN_HEIGHT - ground_y))
-                pygame.draw.rect(surface, apply_br(biome['ground_color2']),
-                               (last_x, ground_y + 25, SCREEN_WIDTH - last_x, SCREEN_HEIGHT - ground_y - 25))
-        else:
-            pygame.draw.rect(surface, apply_br(biome['ground_color']),
-                           (0, ground_y, SCREEN_WIDTH, SCREEN_HEIGHT - ground_y))
-            pygame.draw.rect(surface, apply_br(biome['ground_color2']),
-                           (0, ground_y + 25, SCREEN_WIDTH, SCREEN_HEIGHT - ground_y - 25))
-        
-        # Рельсы
-        self._draw_rails(surface, camera_x, ground_y, brightness, on_bridge_areas)
-        
-        # Текстура поверхности
-        biome_key = self.get_biome_at(center_x)
-        if biome_key in ['forest', 'swamp']:
-            for i in range(0, SCREEN_WIDTH, 15):
-                # Пропускаем мосты
-                skip = False
-                for start_sx, end_sx in on_bridge_areas:
-                    if start_sx - 20 <= i <= end_sx + 20:
-                        skip = True
-                        break
-                if skip:
-                    continue
-                
-                h = 4 + math.sin((camera_x + i) * 0.15) * 3
-                gc = tuple(max(0, min(255, int(c * brightness) + random.randint(-8, 8))) 
-                          for c in biome['ground_color'])
-                pygame.draw.line(surface, gc, (i, ground_y), (i + 2, ground_y - int(h)), 2)
-    
-    def _draw_rails(self, surface, camera_x, ground_y, brightness, skip_areas=None):
-        if skip_areas is None:
-            skip_areas = []
-        
-        rail_y = ground_y - 3
-        
-        def apply_br(color):
-            return tuple(int(c * brightness) for c in color)
-        
-        # Гравийная насыпь
-        for i in range(0, SCREEN_WIDTH, 5):
-            skip = False
-            for start_sx, end_sx in skip_areas:
-                if start_sx <= i <= end_sx:
-                    skip = True
-                    break
-            if not skip:
-                pygame.draw.rect(surface, apply_br((140, 130, 120)), (i, rail_y - 6, 5, 14))
-        
-        # Шпалы
-        start_x = int(camera_x // 30) * 30
-        for wx in range(start_x, start_x + SCREEN_WIDTH + 60, 30):
+                for _ in range(3):
+                    dx = rnd.randint(0, step)
+                    dy = rnd.randint(8, 120)
+                    col = R.shade(c1, rnd.uniform(0.85, 1.12))
+                    pygame.draw.line(surface, col, (gx + dx, GROUND_Y + dy),
+                                     (gx + dx + rnd.randint(-3, 3), GROUND_Y + dy - rnd.randint(2, 6)), 2)
+
+    def _draw_rails(self, surface, camera_x, bridges):
+        # балласт
+        ballast = (108, 104, 100)
+        top = RAIL_Y - 6
+        pygame.draw.rect(surface, ballast, (0, top, SCREEN_WIDTH, 22))
+        pygame.draw.rect(surface, R.shade(ballast, 1.12), (0, top, SCREEN_WIDTH, 3))
+        pygame.draw.rect(surface, R.shade(ballast, 0.85), (0, top + 19, SCREEN_WIDTH, 3))
+
+        # шпалы (кроме мостов — там свои балки)
+        span_ranges = [(int(s.x - camera_x), int(s.end_x - camera_x)) for s in bridges]
+        start = int(camera_x // 28) * 28
+        for wx in range(start, start + SCREEN_WIDTH + 56, 28):
             sx = wx - camera_x
-            
-            skip = False
-            for start_sx, end_sx in skip_areas:
-                if start_sx <= sx <= end_sx:
-                    skip = True
-                    break
-            if not skip:
-                pygame.draw.rect(surface, apply_br(DARK_BROWN), (int(sx) - 2, rail_y - 4, 22, 10))
-        
-        # Рельсы (рисуем везде, включая мосты)
-        pygame.draw.rect(surface, apply_br((140, 140, 145)), (0, rail_y - 5, SCREEN_WIDTH, 3))
-        pygame.draw.rect(surface, apply_br((140, 140, 145)), (0, rail_y + 3, SCREEN_WIDTH, 3))
-        pygame.draw.rect(surface, apply_br((170, 170, 180)), (0, rail_y - 5, SCREEN_WIDTH, 1))
-        pygame.draw.rect(surface, apply_br((170, 170, 180)), (0, rail_y + 3, SCREEN_WIDTH, 1))
-    
-    def draw_objects(self, surface, camera_x, train_y, time_ratio):
-        ground_y = train_y + 15
+            if any(a - 6 <= sx <= b + 6 for a, b in span_ranges):
+                continue
+            pygame.draw.rect(surface, (86, 62, 44), (sx, top + 5, 18, 12), border_radius=2)
+            pygame.draw.rect(surface, (104, 76, 54), (sx, top + 5, 18, 3), border_radius=2)
+
+        # рельсы
+        for (y, col) in ((RAIL_Y, (188, 190, 196)), (RAIL_Y + 9, (146, 148, 156))):
+            pygame.draw.rect(surface, col, (0, y, SCREEN_WIDTH, 4))
+            pygame.draw.rect(surface, R.shade(col, 1.16), (0, y, SCREEN_WIDTH, 1))
+        pygame.draw.rect(surface, (96, 98, 106), (0, RAIL_Y + 4, SCREEN_WIDTH, 2))
+
+    # ══════════════════════════════════════════
+    #  Декорации
+    # ══════════════════════════════════════════
+    def draw_scenery(self, surface, camera_x, night, far=False):
         loop_num = int(camera_x // self.loop_length)
-        is_night = self.is_night(time_ratio)
-        brightness = 0.5 if is_night else 1.0
-        
-        for obj in self.objects:
-            for loop_offset in [-1, 0, 1]:
-                world_x = (loop_num + loop_offset) * self.loop_length + obj.local_x
-                sx = world_x - camera_x
-                
-                if sx < -100 or sx > SCREEN_WIDTH + 100:
+        for lo in (-1, 0, 1):
+            base = (loop_num + lo) * self.loop_length
+            for obj in self.objects:
+                if obj['far'] != far:
                     continue
-                
-                if obj.type == 'tree':
-                    self._draw_tree(surface, sx, ground_y, obj, brightness)
-                elif obj.type == 'bush':
-                    self._draw_bush(surface, sx, ground_y, obj, brightness)
-                elif obj.type == 'rock':
-                    self._draw_rock(surface, sx, ground_y, obj, brightness)
-                elif obj.type == 'cactus':
-                    self._draw_cactus(surface, sx, ground_y, obj, brightness)
-                elif obj.type == 'pole':
-                    self._draw_pole(surface, sx, ground_y, obj, brightness, is_night)
-                elif obj.type == 'house':
-                    self._draw_house(surface, sx, ground_y, obj, brightness, is_night)
-                break
-    
-    def _draw_tree(self, surface, x, ground_y, obj, brightness):
-        biome_data = BIOMES.get(obj.biome, BIOMES['forest'])
-        trunk_h = 50 + obj.variant * 15
-        trunk_w = 12
-        ix = int(x)
-        
-        def apply_br(color):
-            return tuple(int(c * brightness) for c in color)
-        
-        pygame.draw.rect(surface, apply_br((100, 70, 40)),
-                        (ix - trunk_w // 2, ground_y - trunk_h, trunk_w, trunk_h))
-        
-        colors = biome_data['tree_colors']
-        color = colors[obj.variant % len(colors)]
-        
-        if obj.biome == 'winter':
-            for i in range(3):
-                size = 35 - i * 8
-                py = ground_y - trunk_h - i * 20 + 10
-                pts = [(ix, py - size), (ix - size, py + 10), (ix + size, py + 10)]
-                pygame.draw.polygon(surface, apply_br((20, 80, 20)), pts)
-                snow_pts = [(ix, py - size),
-                           (ix - size * 0.6, py - size * 0.3),
-                           (ix + size * 0.6, py - size * 0.3)]
-                pygame.draw.polygon(surface, apply_br((230, 240, 250)),
-                                  [(int(p[0]), int(p[1])) for p in snow_pts])
-        elif obj.biome == 'swamp':
-            pygame.draw.circle(surface, apply_br(color), (ix + 5, ground_y - trunk_h - 15), 22)
-            pygame.draw.circle(surface, apply_br(color), (ix - 8, ground_y - trunk_h - 5), 18)
-            pygame.draw.circle(surface, apply_br((60, 90, 40)), (ix - 3, ground_y - trunk_h // 2), 5)
+                sx = base + obj['x'] - camera_x
+                if sx < -260 or sx > SCREEN_WIDTH + 260:
+                    continue
+                img = R.sprite(obj['sprite'], obj['height'], obj['flip'])
+                if obj['far']:
+                    img = img.copy()
+                    img.set_alpha(215)
+                y = obj['y'] if not far else obj['y'] - 6
+                if obj['kind'] == 'house':
+                    img = R.sprite(obj['sprite'], obj['height'], obj['flip'])
+                    y = obj['y'] + (10 if far else 3)
+                # тень
+                if not far and obj['kind'] in ('tree', 'bush', 'house', 'prop'):
+                    w = img.get_width() * 0.6
+                    sh = pygame.Surface((int(w), 10), pygame.SRCALPHA)
+                    pygame.draw.ellipse(sh, (0, 0, 0, 46), (0, 0, int(w), 10))
+                    surface.blit(sh, (sx - w / 2, y - 4))
+                surface.blit(img, (sx - img.get_width() / 2, y - img.get_height()))
+
+    def draw_foreground(self, surface, camera_x, night):
+        loop_num = int(camera_x // self.loop_length)
+        for lo in (-1, 0, 1):
+            base = (loop_num + lo) * self.loop_length
+            for obj in self.foreground:
+                sx = base + obj['x'] - camera_x
+                if sx < -240 or sx > SCREEN_WIDTH + 240:
+                    continue
+                img = R.sprite(obj['sprite'], obj['height'], obj['flip'], alpha=238)
+                surface.blit(img, (sx - img.get_width() / 2,
+                                   SCREEN_HEIGHT - img.get_height() + 18))
+
+    # ══════════════════════════════════════════
+    #  Фонари и провода
+    # ══════════════════════════════════════════
+    def draw_lamps(self, surface, camera_x, night, lights):
+        loop_num = int(camera_x // self.loop_length)
+        pole_top = GROUND_Y - 158
+        visible = []
+        for lo in (-1, 0, 1):
+            base = (loop_num + lo) * self.loop_length
+            for lamp in self.lamps:
+                sx = base + lamp['x'] - camera_x
+                if -120 < sx < SCREEN_WIDTH + 120:
+                    visible.append((sx, lamp))
+        visible.sort(key=lambda p: p[0])
+
+        # провода между соседними столбами
+        for i in range(len(visible) - 1):
+            x1, l1 = visible[i]
+            x2, l2 = visible[i + 1]
+            span = x2 - x1
+            if span <= 1 or span > LAMP_SPACING * 2.2:
+                continue
+            broken = l1['broken'] or l2['broken']
+            self._draw_wire(surface, x1, x2, pole_top, broken)
+
+        for sx, lamp in visible:
+            self._draw_lamp(surface, sx, lamp, night, lights)
+
+    def _draw_wire(self, surface, x1, x2, y, broken):
+        span = x2 - x1
+        sag = 10 + span * 0.035
+        steps = max(6, int(span / 12))
+        pts = []
+        for i in range(steps + 1):
+            t = i / steps
+            x = x1 + span * t
+            yy = y + 6 + math.sin(t * math.pi) * sag
+            pts.append((x, yy))
+        col = (44, 48, 58)
+        if broken:
+            cut = 0.55
+            n = int(len(pts) * cut)
+            pygame.draw.lines(surface, col, False, pts[:n], 2)
+            # оборванный конец свисает
+            ex, ey = pts[n - 1]
+            pygame.draw.line(surface, col, (ex, ey), (ex + 3, ey + 26), 2)
+            pygame.draw.line(surface, col, (pts[-1][0], pts[-1][1]),
+                             (pts[-1][0] - 3, pts[-1][1] + 20), 2)
         else:
-            pygame.draw.circle(surface, apply_br(color), (ix, ground_y - trunk_h - 15), 28)
-            darker = tuple(max(0, c - 25) for c in color)
-            pygame.draw.circle(surface, apply_br(darker), (ix - 10, ground_y - trunk_h - 8), 20)
-    
-    def _draw_bush(self, surface, x, ground_y, obj, brightness):
-        biome_data = BIOMES.get(obj.biome, BIOMES['forest'])
-        color = biome_data['tree_colors'][0]
-        
-        def apply_br(c):
-            return tuple(int(v * brightness) for v in c)
-        
-        pygame.draw.circle(surface, apply_br(color), (int(x), ground_y - 12), 15)
-        darker = tuple(max(0, c - 20) for c in color)
-        pygame.draw.circle(surface, apply_br(darker), (int(x) + 8, ground_y - 8), 12)
-    
-    def _draw_rock(self, surface, x, ground_y, obj, brightness):
-        size = 15 + obj.variant * 10
-        ix = int(x)
-        color = (130, 130, 120)
-        if obj.biome == 'winter':
-            color = (180, 185, 190)
-        elif obj.biome == 'desert':
-            color = (180, 160, 130)
-        
-        def apply_br(c):
-            return tuple(int(v * brightness) for v in c)
-        
-        points = [
-            (ix - size, ground_y),
-            (ix - int(size * 0.7), ground_y - int(size * 0.8)),
-            (ix + int(size * 0.3), ground_y - size),
-            (ix + size, ground_y - int(size * 0.3)),
-            (ix + int(size * 0.8), ground_y),
-        ]
-        pygame.draw.polygon(surface, apply_br(color), points)
-    
-    def _draw_cactus(self, surface, x, ground_y, obj, brightness):
-        trunk_h = 40 + obj.variant * 10
-        color = (34, 120, 34)
-        ix = int(x)
-        
-        def apply_br(c):
-            return tuple(int(v * brightness) for v in c)
-        
-        pygame.draw.rect(surface, apply_br(color), (ix - 6, ground_y - trunk_h, 12, trunk_h))
-        if obj.variant > 0:
-            pygame.draw.rect(surface, apply_br(color), (ix - 20, ground_y - trunk_h + 15, 14, 8))
-            pygame.draw.rect(surface, apply_br(color), (ix - 20, ground_y - trunk_h, 8, 20))
-        if obj.variant > 1:
-            pygame.draw.rect(surface, apply_br(color), (ix + 6, ground_y - trunk_h + 20, 14, 8))
-            pygame.draw.rect(surface, apply_br(color), (ix + 14, ground_y - trunk_h + 5, 8, 20))
-    
-    def _draw_pole(self, surface, x, ground_y, obj, brightness, is_night):
-        ix = int(x)
-        
-        def apply_br(c):
-            return tuple(int(v * brightness) for v in c)
-        
-        pygame.draw.rect(surface, apply_br((80, 60, 40)), (ix - 3, ground_y - 100, 6, 100))
-        pygame.draw.rect(surface, apply_br((80, 60, 40)), (ix - 20, ground_y - 95, 40, 4))
-        pygame.draw.line(surface, apply_br((60, 60, 60)), (ix - 20, ground_y - 93),
-                        (ix - 150, ground_y - 85), 1)
-        pygame.draw.line(surface, apply_br((60, 60, 60)), (ix + 20, ground_y - 93),
-                        (ix + 150, ground_y - 85), 1)
-        
-        # Фонарь на столбе (светится ночью)
-        if is_night:
-            light_color = (255, 220, 150)
-            pygame.draw.circle(surface, light_color, (ix, ground_y - 100), 5)
-            glow = pygame.Surface((40, 40), pygame.SRCALPHA)
-            pygame.draw.circle(glow, (255, 220, 150, 30), (20, 20), 20)
-            surface.blit(glow, (ix - 20, ground_y - 120))
-    
-    def _draw_house(self, surface, x, ground_y, obj, brightness, is_night):
-        w, h = 60, 45
-        ix = int(x)
-        
-        def apply_br(c):
-            return tuple(int(v * brightness) for v in c)
-        
-        biome_colors = {
-            'forest': (200, 180, 160),
-            'desert': (220, 200, 170),
-            'winter': (190, 200, 210),
-            'swamp': (160, 150, 130),
-            'mountains': (180, 170, 155),
-        }
-        wall_color = biome_colors.get(obj.biome, (200, 180, 160))
-        
-        pygame.draw.rect(surface, apply_br(wall_color), (ix - w // 2, ground_y - h, w, h))
-        
-        roof_pts = [(ix - w // 2 - 5, ground_y - h),
-                   (ix, ground_y - h - 25),
-                   (ix + w // 2 + 5, ground_y - h)]
-        pygame.draw.polygon(surface, apply_br((180, 80, 80)), roof_pts)
-        
-        # Окно (светится ночью)
-        if is_night:
-            window_color = (255, 220, 150)
+            pygame.draw.lines(surface, col, False, pts, 2)
+
+    def _draw_lamp(self, surface, sx, lamp, night, lights):
+        x = int(sx)
+        top = GROUND_Y - 158
+        # столб
+        pygame.draw.rect(surface, (62, 68, 80), (x - 3, top, 6, 158))
+        pygame.draw.rect(surface, (82, 88, 102), (x - 3, top, 2, 158))
+        pygame.draw.rect(surface, (44, 48, 58), (x - 9, GROUND_Y - 8, 18, 8), border_radius=3)
+        # кронштейн
+        arm_y = top + 12
+        pygame.draw.rect(surface, (62, 68, 80), (x, arm_y, 26, 4))
+        pygame.draw.line(surface, (62, 68, 80), (x + 4, arm_y + 4), (x + 18, arm_y + 14), 3)
+        # плафон
+        lx = x + 28
+        pygame.draw.polygon(surface, (48, 54, 66),
+                            [(lx - 9, arm_y + 3), (lx + 9, arm_y + 3),
+                             (lx + 6, arm_y + 13), (lx - 6, arm_y + 13)])
+        on = (not lamp['broken']) and night > 0.12
+        if lamp['broken']:
+            bulb = (92, 88, 78)
+        elif on:
+            flick = 1.0
+            if (int(lamp['index']) % 5) == 1:
+                flick = 0.72 + 0.28 * math.sin(self.time * 0.5 + lamp['flicker'] * 4)
+            bulb = R.lerp_color((210, 200, 160), (255, 232, 168), flick)
         else:
-            window_color = (180, 220, 255)
-        pygame.draw.rect(surface, window_color, (ix - 8, ground_y - h + 10, 16, 16))
-        pygame.draw.rect(surface, apply_br((100, 80, 60)), (ix - 8, ground_y - h + 10, 16, 16), 2)
-        pygame.draw.rect(surface, apply_br((120, 80, 50)), (ix - 6, ground_y - 22, 12, 22))
-        
-        # Свечение окна ночью
-        if is_night:
-            glow = pygame.Surface((40, 40), pygame.SRCALPHA)
-            pygame.draw.rect(glow, (255, 220, 150, 20), (5, 5, 30, 30))
-            surface.blit(glow, (ix - 20, ground_y - h))
+            bulb = (206, 202, 186)
+        pygame.draw.circle(surface, bulb, (lx, arm_y + 15), 5)
+        if on:
+            strength = 0.85 * night
+            if (int(lamp['index']) % 5) == 1:
+                strength *= 0.8 + 0.2 * math.sin(self.time * 0.4 + lamp['flicker'] * 3)
+            lights.append((lx, arm_y + 15, 165, (255, 214, 150), strength))
+            # световое пятно на земле
+            pool = R.glow_surface(46, (255, 214, 150), int(46 * night))
+            surface.blit(pool, (lx - 46, GROUND_Y - 30), special_flags=pygame.BLEND_RGB_ADD)

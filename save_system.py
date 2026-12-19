@@ -2,7 +2,7 @@
 import json
 import os
 from datetime import datetime
-from config import SAVE_DIR
+from config import SAVE_DIR, VERSION
 
 
 def get_save_path(player_name):
@@ -15,7 +15,7 @@ def get_save_path(player_name):
 def save_game(player_name, train, cargo_manager, time_of_day):
     """Сохранить игру"""
     data = {
-        'version': '2.0',
+        'version': VERSION,
         'player_name': player_name,
         'save_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         
@@ -37,7 +37,8 @@ def save_game(player_name, train, cargo_manager, time_of_day):
         'cargo': {
             'carried': [
                 {
-                    'type_name': c.cargo_type['name'],
+                    'type_id': c.cargo_type.get('id'),
+                    'type_name': c.cargo_type['name']['ru'],
                     'origin_index': c.origin_index,
                     'dest_index': c.dest_index,
                     'quantity': c.quantity,

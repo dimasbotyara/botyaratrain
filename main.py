@@ -1,11 +1,14 @@
-"""
-Train Simulator v2.1
-"""
-import pygame
-import sys
+"""botyaratrain — точка входа."""
+import json
 import math
+import os
+import sys
+
+import pygame
 
 from config import *
+import localization as L
+import resources as R
 from train import Train
 from world import World
 from stations import LoopRoute
@@ -15,184 +18,36 @@ from cargo import CargoManager, Cargo
 from animals import AnimalManager
 from structures import StructureManager
 from save_system import save_game, load_game, list_saves
+from screens import Menu
+
+SETTINGS_PATH = os.path.join(SAVE_DIR, 'settings.json')
 
 
-def name_input_screen(screen, clock):
-    """Экран ввода ника — поезд НЕ загораживает текст"""
-    font_large = pygame.font.SysFont('Arial', 42, bold=True)
-    font_medium = pygame.font.SysFont('Arial', 24)
-    font_small = pygame.font.SysFont('Arial', 18)
-    font_tiny = pygame.font.SysFont('Arial', 14)
+def load_settings():
+    try:
+        with open(SETTINGS_PATH, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        L.set_language(data.get('language', 'ru'))
+    except Exception:
+        pass
 
-    player_name = ""
-    cursor_blink = 0
-    saves = list_saves()
-    selected_save = 0
-    mode = 'new'
 
-    while True:
-        cursor_blink += 1
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-
-            if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_ESCAPE:
-                    pygame.quit()
-                    sys.exit()
-
-                if event.key == pygame.K_TAB:
-                    mode = 'load' if mode == 'new' else 'new'
-
-                if mode == 'new':
-                    if event.key == pygame.K_RETURN and len(player_name.strip()) > 0:
-                        return player_name.strip(), None
-                    elif event.key == pygame.K_BACKSPACE:
-                        player_name = player_name[:-1]
-                    elif len(player_name) < 20:
-                        if event.unicode.isprintable() and event.unicode:
-                            player_name += event.unicode
-                else:
-                    if event.key == pygame.K_UP:
-                        selected_save = max(0, selected_save - 1)
-                    elif event.key == pygame.K_DOWN:
-                        selected_save = min(len(saves) - 1, selected_save + 1)
-                    elif event.key == pygame.K_RETURN and saves and 0 <= selected_save < len(saves):
-                        s = saves[selected_save]
-                        return s['player_name'], s['player_name']
-
-        screen.fill((15, 20, 40))
-
-        # Заголовок
-        title = font_large.render("TRAIN SIMULATOR", True, GOLD)
-        screen.blit(title, (SCREEN_WIDTH // 2 - title.get_width() // 2, 40))
-
-        subtitle = font_small.render("10 stations | 5 biomes | Loop route", True, LIGHT_GRAY)
-        screen.blit(subtitle, (SCREEN_WIDTH // 2 - subtitle.get_width() // 2, 90))
-
-        # === Маленький поезд ВВЕРХУ — не мешает тексту ===
-        rail_y = 125
-        pygame.draw.rect(screen, (80, 70, 55), (200, rail_y, SCREEN_WIDTH - 400, 2))
-        tx = SCREEN_WIDTH // 2 - 60 + math.sin(pygame.time.get_ticks() * 0.0008) * 80
-        # Маленький локомотив
-        pygame.draw.rect(screen, (60, 85, 145), (tx, rail_y - 25, 80, 25), border_radius=4)
-        pygame.draw.rect(screen, (200, 180, 50), (tx + 3, rail_y - 14, 74, 3))
-        pygame.draw.rect(screen, (55, 55, 55), (tx + 60, rail_y - 38, 10, 16))
-        # Вагон
-        pygame.draw.rect(screen, (140, 90, 60), (tx - 65, rail_y - 20, 55, 20), border_radius=3)
-        # Колёса
-        wa = pygame.time.get_ticks() * 0.15
-        for wwx in [tx + 15, tx + 45, tx + 65, tx - 45, tx - 20]:
-            pygame.draw.circle(screen, (40, 40, 40), (int(wwx), rail_y + 2), 6)
-
-        # Табы
-        tab_y = 150
-        for i, (key, name) in enumerate([('new', 'New Game'), ('load', 'Load Game')]):
-            ttx = SCREEN_WIDTH // 2 - 200 + i * 200
-            tc = (40, 60, 120) if mode == key else (25, 35, 60)
-            txc = WHITE if mode == key else GRAY
-            pygame.draw.rect(screen, tc, (ttx, tab_y, 200, 35), border_radius=5)
-            pygame.draw.rect(screen, (70, 90, 150), (ttx, tab_y, 200, 35), 1, border_radius=5)
-            ts = font_medium.render(name, True, txc)
-            screen.blit(ts, (ttx + 100 - ts.get_width() // 2, tab_y + 6))
-
-        content_y = 205
-
-        if mode == 'new':
-            prompt = font_medium.render("Enter your nickname:", True, WHITE)
-            screen.blit(prompt, (SCREEN_WIDTH // 2 - prompt.get_width() // 2, content_y))
-
-            input_w, input_h = 400, 50
-            input_x = SCREEN_WIDTH // 2 - input_w // 2
-            input_y = content_y + 45
-
-            pygame.draw.rect(screen, (30, 40, 70), (input_x, input_y, input_w, input_h), border_radius=8)
-            pygame.draw.rect(screen, (80, 120, 200), (input_x, input_y, input_w, input_h), 2, border_radius=8)
-
-            dt = player_name + ("|" if cursor_blink % 60 < 30 else "")
-            ns = font_medium.render(dt, True, WHITE)
-            screen.blit(ns, (input_x + 15, input_y + 12))
-
-            if len(player_name.strip()) > 0:
-                hint = font_small.render("ENTER - start game", True, GREEN)
-            else:
-                hint = font_small.render("Type a name to begin", True, GRAY)
-            screen.blit(hint, (SCREEN_WIDTH // 2 - hint.get_width() // 2, input_y + 60))
-
-            # Маршрут
-            route_y = input_y + 100
-            rt = font_small.render("Route:", True, YELLOW)
-            screen.blit(rt, (SCREEN_WIDTH // 2 - 270, route_y))
-
-            for i, sd in enumerate(STATION_DEFINITIONS):
-                bcm = {'forest': GREEN, 'desert': ORANGE, 'winter': CYAN,
-                       'swamp': (100, 140, 80), 'mountains': LIGHT_GRAY}
-                bc = bcm.get(sd['biome'], WHITE)
-                sx = SCREEN_WIDTH // 2 - 240 + i * 53
-                sy = route_y + 28
-                pygame.draw.circle(screen, bc, (sx, sy), 11)
-                ns = font_tiny.render(str(i + 1), True, BLACK)
-                screen.blit(ns, (sx - ns.get_width() // 2, sy - ns.get_height() // 2))
-                nms = font_tiny.render(sd['name'][:5], True, WHITE)
-                screen.blit(nms, (sx - nms.get_width() // 2, sy + 16))
-                if i < len(STATION_DEFINITIONS) - 1:
-                    pygame.draw.line(screen, (60, 70, 100), (sx + 12, sy), (sx + 41, sy), 2)
-
-            # Описание фичей
-            features_y = route_y + 65
-            features = [
-                "Day/night cycle | Weather effects | Animals",
-                "Bridges & tunnels | Cargo delivery | Upgrades",
-                "Engine heat system | Tow truck | Save/Load",
-                "Biomes affect engine temperature!",
-                "Loop works BOTH directions!",
-            ]
-            for i, feat in enumerate(features):
-                fc = LIGHT_GRAY if i < 3 else CYAN
-                fs = font_tiny.render(feat, True, fc)
-                screen.blit(fs, (SCREEN_WIDTH // 2 - fs.get_width() // 2, features_y + i * 20))
-
-        else:
-            if not saves:
-                ns = font_medium.render("No saved games", True, GRAY)
-                screen.blit(ns, (SCREEN_WIDTH // 2 - ns.get_width() // 2, content_y + 50))
-            else:
-                lt = font_medium.render("Select save (Up/Down + ENTER):", True, WHITE)
-                screen.blit(lt, (SCREEN_WIDTH // 2 - lt.get_width() // 2, content_y))
-
-                for i, save in enumerate(saves[:8]):
-                    sy = content_y + 45 + i * 40
-                    is_sel = i == selected_save
-                    bgc = (40, 60, 120) if is_sel else (25, 35, 60)
-                    pygame.draw.rect(screen, bgc, (SCREEN_WIDTH // 2 - 250, sy, 500, 35), border_radius=5)
-                    if is_sel:
-                        pygame.draw.rect(screen, GOLD, (SCREEN_WIDTH // 2 - 250, sy, 500, 35), 2, border_radius=5)
-                    st = f"{save['player_name']} | {save['save_time']} | ${save['money']} | {save['deliveries']} del."
-                    tc = WHITE if is_sel else GRAY
-                    ss = font_small.render(st, True, tc)
-                    screen.blit(ss, (SCREEN_WIDTH // 2 - 235, sy + 8))
-
-        th = font_tiny.render("TAB - switch tab | ESC - exit", True, (80, 90, 110))
-        screen.blit(th, (SCREEN_WIDTH // 2 - th.get_width() // 2, SCREEN_HEIGHT - 40))
-
-        pygame.display.flip()
-        clock.tick(FPS)
+def save_settings():
+    try:
+        with open(SETTINGS_PATH, 'w', encoding='utf-8') as f:
+            json.dump({'language': L.get_language()}, f)
+    except Exception:
+        pass
 
 
 class Game:
     def __init__(self, player_name, load_name=None):
         self.player_name = player_name
         self.route = LoopRoute()
+        self.structure_manager = StructureManager(self.route.loop_length, self.route)
 
-        self.day_time = 0
-        self.time_ratio = 0.3
-
-        self.structure_manager = StructureManager(self.route.loop_length)
-
-        start_x = self.route.station_positions[0]
-        self.train = Train(start_x)
-
+        self.day_phase = 0.28
+        self.train = Train(self.route.station_positions[0])
         self.world = World(self.route)
         self.particles = ParticleSystem()
         self.ui = UI()
@@ -201,37 +56,60 @@ class Game:
         self.cargo_manager.max_cargo_slots = 2 + self.train.upgrades['cargo_hold']
         self.animal_manager = AnimalManager(self.route)
 
-        self.camera_x = start_x - SCREEN_WIDTH // 3
+        self.camera_x = self.train.x - SCREEN_WIDTH * 0.4
         self.running = True
-        self.current_station = None
+        self.station = None
         self.frame_count = 0
+        self.paused = False
+
+        self.weather_kind = None
+        self.weather_amount = 0.0
+        self.wind = 0.0
+
+        self.lights = []
+        self._dark = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        self._vignette = self._make_vignette()
+        self._weather_tint = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
 
         if load_name:
             self._load_save(load_name)
         else:
-            self.ui.show_message(f"Welcome, {player_name}! Press E at station to get cargo.", GOLD, 240)
+            self.ui.show_message(L.t('msg_welcome', name=player_name), UI_ACCENT, 260)
 
+    @property
+    def time_ratio(self):
+        return self.day_phase
+
+    def _make_vignette(self):
+        v = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        steps = 90
+        for i in range(steps):
+            a = int(70 * (1 - i / steps) ** 2)
+            pygame.draw.rect(v, (4, 7, 14, a), (i, i, SCREEN_WIDTH - 2 * i,
+                                               SCREEN_HEIGHT - 2 * i), 2)
+        return v
+
+    # ══════════════════════════════════════════
+    #  Сохранения
+    # ══════════════════════════════════════════
     def _load_save(self, name):
         data = load_game(name)
         if not data:
-            self.ui.show_message("Load error!", RED, 120)
+            self.ui.show_message(L.t('msg_load_error'), RED, 120)
             return
-
         td = data.get('train', {})
         self.train.x = td.get('x', self.route.station_positions[0])
         self.train.money = td.get('money', 300)
-        self.train.fuel = td.get('fuel', MAX_FUEL)
-        self.train.coolant = td.get('coolant', MAX_COOLANT)
-        self.train.engine_temp = td.get('engine_temp', 20)
+        self.train.fuel = td.get('fuel', self.train.max_fuel)
+        self.train.coolant = td.get('coolant', self.train.max_coolant)
+        self.train.engine_temp = td.get('engine_temp', AMBIENT_TEMP)
         self.train.distance_traveled = td.get('distance_traveled', 0)
         self.train.deliveries_done = td.get('deliveries_done', 0)
         self.train.total_earned = td.get('total_earned', 0)
         self.train.num_wagons = td.get('num_wagons', 1)
-
         for k, v in td.get('upgrades', {}).items():
             if k in self.train.upgrades:
                 self.train.upgrades[k] = v
-
         self.train._init_wagons()
         self.train.max_fuel = self.train.get_fuel_capacity()
         self.train.max_coolant = self.train.get_coolant_capacity()
@@ -240,49 +118,111 @@ class Game:
         self.cargo_manager.max_cargo_slots = cd.get('max_slots', 2)
         self.cargo_manager.carried_cargos = []
         for cdata in cd.get('carried', []):
-            ct = None
             for t in CARGO_TYPES:
-                if t['name'] == cdata.get('type_name'):
-                    ct = t
+                if t.get('id') == cdata.get('type_id') or \
+                        t['name']['ru'] == cdata.get('type_name') or \
+                        t['name']['en'] == cdata.get('type_name'):
+                    c = Cargo(t, cdata['origin_index'], cdata['dest_index'],
+                              cdata['quantity'])
+                    c.reward = cdata.get('reward', c.reward)
+                    self.cargo_manager.carried_cargos.append(c)
                     break
-            if ct:
-                c = Cargo(ct, cdata['origin_index'], cdata['dest_index'], cdata['quantity'])
-                c.reward = cdata.get('reward', c.reward)
-                self.cargo_manager.carried_cargos.append(c)
         self.cargo_manager.update_weight()
 
-        self.time_ratio = data.get('time_of_day', 0.3)
-        self.camera_x = self.train.x - SCREEN_WIDTH // 3
-        self.ui.show_message(f"Game loaded! Welcome back, {self.player_name}!", GREEN, 180)
+        self.day_phase = data.get('time_of_day', 0.28)
+        self.camera_x = self.train.x - SCREEN_WIDTH * 0.4
+        self.ui.show_message(L.t('msg_loaded', name=self.player_name), UI_OK, 240)
 
     def _save_game(self):
         station = self.get_station_at_train()
-        if station and abs(self.train.speed) < 0.5:
-            ok = save_game(self.player_name, self.train, self.cargo_manager, self.time_ratio)
+        if station and abs(self.train.speed) < 2:
+            ok = save_game(self.player_name, self.train, self.cargo_manager,
+                           self.day_phase)
             if ok:
-                self.ui.add_notification("Game saved!", GREEN)
-                self.ui.show_message(f"Saved at {station.name}!", GREEN, 90)
+                self.ui.add_notification(L.t('msg_saved'), UI_OK)
+                self.ui.show_message(L.t('msg_saved'), UI_OK, 120)
             else:
-                self.ui.add_notification("Save error!", RED)
+                self.ui.add_notification(L.t('msg_save_error'), UI_DANGER)
         else:
-            self.ui.show_message("Stop at a station to save!", YELLOW, 90)
+            self.ui.show_message(L.t('msg_save_at_station'), UI_WARN, 120)
 
+    # ══════════════════════════════════════════
+    #  Станции
+    # ══════════════════════════════════════════
     def get_station_at_train(self):
-        visible = self.route.get_all_visible_stations(self.train.x - 300, 600)
-        for s in visible:
+        for s in self.route.get_all_visible_stations(self.train.x - 400, 800):
             if s.is_train_at_station(self.train.x):
                 return s
         return None
 
+    def _open_station(self):
+        station = self.get_station_at_train()
+        if station is None:
+            self.ui.show_message(L.t('msg_no_station'), UI_DANGER, 90)
+            return
+        if abs(self.train.speed) > 2:
+            self.ui.show_message(L.t('msg_stop_first'), UI_WARN, 90)
+            return
+        if self.train.tow_truck.active:
+            self.ui.show_message(L.t('msg_wait_tow'), UI_WARN, 90)
+            return
+
+        self.station = station
+        self.ui.show_station_menu = True
+        self.ui.station_menu_tab = 'main'
+        self._visit = {'x': station.x, 'name': station.name, 'picked': 0,
+                       'count': len(self.cargo_manager.available_cargos.get(
+                           station.loop_index, []))}
+        self._deliver_cargo(station)
+
+    def _deliver_cargo(self, station):
+        delivered, reward = self.cargo_manager.deliver_cargo(station.loop_index)
+        if delivered:
+            self.train.money += reward
+            self.train.total_earned += reward
+            self.train.deliveries_done += len(delivered)
+            names = ", ".join(f"{L.pick(c.cargo_type['name'])} ×{c.quantity}"
+                              for c in delivered)
+            self.ui.add_notification(
+                L.t('msg_delivered', names=names, reward=reward), UI_OK)
+            self.ui.show_cargo_popup(
+                L.t('msg_delivered', names=names, reward=reward), 220)
+            if self.train.deliveries_done % 5 == 0 and self.train.num_wagons < 5:
+                self.train.add_wagon()
+                self.ui.add_notification(
+                    L.t('msg_new_wagon', count=self.train.num_wagons), UI_ACCENT_2)
+
+        remaining = self.cargo_manager.carried_cargos
+        if remaining:
+            names = ", ".join(
+                f"{L.pick(c.cargo_type['name'])} → {L.pick(STATION_DEFINITIONS[c.dest_index]['name'])}"
+                for c in remaining)
+            self.ui.add_notification(L.t('msg_cargo_left', names=names), UI_WARN)
+        elif delivered:
+            self.ui.add_notification(L.t('msg_cargo_left_all'), (150, 166, 192))
+
+    # ══════════════════════════════════════════
+    #  События
+    # ══════════════════════════════════════════
     def handle_events(self):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
+                return 'quit'
             if event.type == pygame.KEYDOWN:
-                self._handle_key(event)
+                result = self._handle_key(event)
+                if result:
+                    return result
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                action = self.ui.handle_click(event.pos)
+                if action:
+                    result = self._do_action(action)
+                    if result:
+                        return result
 
         keys = pygame.key.get_pressed()
-        if not self.ui.show_station_menu and not self.train.tow_truck.active:
+        if not self.ui.show_station_menu and not self.paused and \
+                not self.train.tow_truck.active:
             self.train.accelerating = False
             self.train.braking = False
             if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
@@ -291,290 +231,441 @@ class Game:
             elif keys[pygame.K_LEFT] or keys[pygame.K_a]:
                 self.train.direction = -1
                 self.train.accelerating = True
-            if keys[pygame.K_SPACE]:
+            if keys[pygame.K_SPACE] or keys[pygame.K_s]:
                 self.train.braking = True
+        else:
+            self.train.accelerating = False
+            self.train.braking = False
+        return None
 
     def _handle_key(self, event):
-        if event.key == pygame.K_ESCAPE:
+        key = event.key
+        if key == pygame.K_ESCAPE:
+            if self.ui.show_station_menu:
+                self.ui.show_station_menu = False
+            elif self.paused:
+                self.paused = False
+            else:
+                self.paused = True
+            return None
+
+        if self.paused:
+            return None
+
+        if key == pygame.K_e:
             if self.ui.show_station_menu:
                 self.ui.show_station_menu = False
             else:
-                self.running = False
+                self._open_station()
+            return None
 
-        if event.key == pygame.K_h and not self.train.tow_truck.active:
-            self.train.horn_timer = 60
+        if self.ui.show_station_menu:
+            if key == pygame.K_TAB:
+                tabs = ['main', 'upgrades', 'cargo', 'save']
+                idx = tabs.index(self.ui.station_menu_tab)
+                self.ui.station_menu_tab = tabs[(idx + 1) % len(tabs)]
+                return None
+            if pygame.K_1 <= key <= pygame.K_6:
+                num = key - pygame.K_0
+                tab = self.ui.station_menu_tab
+                if tab == 'main' and 1 <= num <= 4:
+                    self._do_action(('service', ['refuel25', 'coolant25',
+                                                 'refuel_full', 'coolant_full'][num - 1]))
+                elif tab == 'upgrades':
+                    keys = list(UPGRADES.keys())
+                    if num - 1 < len(keys):
+                        self._do_action(('upgrade', keys[num - 1]))
+                elif tab == 'cargo':
+                    self._do_action(('pick', num - 1))
+                return None
+            if key == pygame.K_d and self.ui.station_menu_tab == 'cargo':
+                self._do_action(('deliver', None))
+                return None
+            if key == pygame.K_F5:
+                self._save_game()
+                return None
 
-        if event.key == pygame.K_c:
+        if key == pygame.K_h and not self.train.tow_truck.active:
+            self.train.horn_timer = 70
+        if key == pygame.K_c:
             if self.train.coolant > 0:
                 self.train.using_coolant = not self.train.using_coolant
-                st = "ON" if self.train.using_coolant else "OFF"
-                self.ui.show_message(f"Cooling: {st}", CYAN, 60)
+                self.ui.show_message(
+                    L.t('msg_cooling_on') if self.train.using_coolant
+                    else L.t('msg_cooling_off'), UI_ACCENT_2, 90)
             else:
-                self.ui.show_message("No coolant!", RED, 60)
-
-        if event.key == pygame.K_e:
-            if self.ui.show_station_menu:
-                self.ui.show_station_menu = False
-            else:
-                station = self.get_station_at_train()
-                if station and abs(self.train.speed) < 0.5 and not self.train.tow_truck.active:
-                    self.current_station = station
-                    self.ui.show_station_menu = True
-                    self.ui.station_menu_tab = 'main'
-
-                    delivered, reward = self.cargo_manager.deliver_cargo(station.loop_index)
-                    if delivered:
-                        self.train.money += reward
-                        self.train.total_earned += reward
-                        self.train.deliveries_done += len(delivered)
-                        names = ", ".join(c.get_name() for c in delivered)
-                        self.ui.add_notification(f"Delivered: {names} +{reward}$!", GREEN)
-                        if self.train.deliveries_done % 5 == 0 and self.train.num_wagons < 5:
-                            self.train.add_wagon()
-                            self.ui.add_notification(f"New wagon! Total: {self.train.num_wagons}", CYAN)
-                elif abs(self.train.speed) >= 0.5:
-                    self.ui.show_message("Stop first!", YELLOW, 60)
-                elif self.train.tow_truck.active:
-                    self.ui.show_message("Wait for tow truck!", YELLOW, 60)
-                else:
-                    self.ui.show_message("No station nearby!", RED, 60)
-
-        # Эвакуатор — проверяем скорость
-        if event.key == pygame.K_t:
-            can, msg = self.train.can_call_tow()
-            if can:
-                nearest, dist = self.route.get_nearest_station(self.train.x)
-                if nearest:
-                    if self.train.request_tow(nearest):
-                        self.ui.show_message(
-                            f"Tow truck called! -> {nearest.name} (-{nearest.tow_price}$)", YELLOW, 120)
-                    else:
-                        self.ui.show_message(f"Need {nearest.tow_price}$!", RED, 90)
-            else:
-                self.ui.show_message(msg, YELLOW, 60)
-
-        if event.key == pygame.K_TAB and self.ui.show_station_menu:
-            tabs = ['main', 'upgrades', 'cargo', 'save']
-            idx = tabs.index(self.ui.station_menu_tab)
-            self.ui.station_menu_tab = tabs[(idx + 1) % len(tabs)]
-
-        if event.key == pygame.K_F5:
+                self.ui.show_message(L.t('msg_no_coolant'), UI_DANGER, 90)
+        if key == pygame.K_t:
+            self._call_tow()
+        if key == pygame.K_F5:
             self._save_game()
-        if event.key == pygame.K_F9:
+        if key == pygame.K_F9:
             self._load_save(self.player_name)
+        return None
 
-        if self.ui.show_station_menu and self.current_station:
-            self._handle_menu_input(event)
+    def _call_tow(self):
+        can, msg = self.train.can_call_tow()
+        if not can:
+            self.ui.show_message(msg, UI_WARN, 90)
+            return
+        nearest, _ = self.route.get_nearest_station(self.train.x)
+        if nearest and self.train.request_tow(nearest):
+            self.ui.show_message(
+                L.t('msg_tow_called', station=nearest.name, price=nearest.tow_price),
+                UI_ACCENT, 140)
+        else:
+            self.ui.show_message(L.t('msg_tow_need_money',
+                                     price=nearest.tow_price if nearest else 0),
+                                 UI_DANGER, 110)
 
-    def _handle_menu_input(self, event):
-        station = self.current_station
+    # ══════════════════════════════════════════
+    #  Действия меню
+    # ══════════════════════════════════════════
+    def _do_action(self, action):
+        kind = action[0]
+        arg = action[1] if len(action) > 1 else None
 
-        if self.ui.station_menu_tab == 'main':
-            if event.key == pygame.K_1:
-                ok, cost = self.train.refuel(25, station.fuel_price)
-                self.ui.add_notification(f"Refueled! -{cost}$" if ok else "Full or no money!", GREEN if ok else RED)
-            elif event.key == pygame.K_2:
-                ok, cost = self.train.buy_coolant(25, station.coolant_price)
-                self.ui.add_notification(f"Coolant! -{cost}$" if ok else "Full or no money!", CYAN if ok else RED)
-            elif event.key == pygame.K_3:
-                ok, cost = self.train.refuel(self.train.max_fuel, station.fuel_price)
-                if ok:
-                    self.ui.add_notification(f"Full tank! -{cost}$", GREEN)
-            elif event.key == pygame.K_4:
-                ok, cost = self.train.buy_coolant(self.train.max_coolant, station.coolant_price)
-                if ok:
-                    self.ui.add_notification(f"Full coolant! -{cost}$", CYAN)
+        if kind == 'close_menu':
+            self.ui.show_station_menu = False
+        elif kind == 'tab':
+            self.ui.station_menu_tab = arg
+        elif kind == 'language':
+            L.toggle_language()
+            save_settings()
+        elif kind == 'save':
+            self._save_game()
+        elif kind == 'resume':
+            self.paused = False
+        elif kind == 'quit':
+            self.running = False
+            return 'menu'
+        elif kind == 'tow':
+            self._call_tow()
+        elif kind == 'service':
+            self._service(arg)
+        elif kind == 'upgrade':
+            ok, msg = self.train.buy_upgrade(arg)
+            self.ui.add_notification(msg, UI_OK if ok else UI_DANGER)
+            self.cargo_manager.max_cargo_slots = 2 + self.train.upgrades['cargo_hold']
+        elif kind == 'pick':
+            self._pick_cargo(arg)
+        elif kind == 'deliver':
+            if self.station:
+                self._deliver_cargo(self.station)
+        return None
 
-        elif self.ui.station_menu_tab == 'upgrades':
-            if station.has_upgrades:
-                kl = list(UPGRADES.keys())
-                kn = event.key - pygame.K_1
-                if 0 <= kn < len(kl):
-                    ok, msg = self.train.buy_upgrade(kl[kn])
-                    self.ui.add_notification(msg, GREEN if ok else RED)
-                    self.cargo_manager.max_cargo_slots = 2 + self.train.upgrades['cargo_hold']
+    def _service(self, key):
+        station = self.station
+        if not station:
+            return
+        if key == 'refuel25':
+            ok, cost = self.train.refuel(25, station.fuel_price)
+            msg = L.t('msg_refueled', cost=cost) if ok else L.t('msg_tank_full')
+        elif key == 'coolant25':
+            ok, cost = self.train.buy_coolant(25, station.coolant_price)
+            msg = L.t('msg_coolant_added', cost=cost) if ok else L.t('msg_tank_full')
+        elif key == 'refuel_full':
+            ok, cost = self.train.refuel(self.train.max_fuel, station.fuel_price)
+            msg = L.t('msg_refueled', cost=cost) if ok else L.t('msg_tank_full')
+        elif key == 'coolant_full':
+            ok, cost = self.train.buy_coolant(self.train.max_coolant, station.coolant_price)
+            msg = L.t('msg_coolant_added', cost=cost) if ok else L.t('msg_tank_full')
+        else:
+            return
+        if not ok and self.train.money < 1:
+            msg = L.t('msg_not_enough_money')
+        self.ui.add_notification(msg, UI_OK if ok else UI_WARN)
 
-        elif self.ui.station_menu_tab == 'cargo':
-            kn = event.key - pygame.K_1
-            if 0 <= kn < 8:
-                available = self.cargo_manager.available_cargos.get(station.loop_index, [])
-                if kn < len(available):
-                    ok, msg = self.cargo_manager.pick_cargo(station.loop_index, kn)
-                    if ok:
-                        self.ui.show_cargo_popup(msg, 200)
-                        self.ui.add_notification("Cargo taken!", GREEN)
-                    else:
-                        self.ui.add_notification(msg, RED)
+    def _pick_cargo(self, idx):
+        if not self.station:
+            return
+        cargo = self.cargo_manager
+        available = cargo.available_cargos.get(self.station.loop_index, [])
+        if idx >= len(available):
+            return
+        if len(cargo.carried_cargos) >= cargo.max_cargo_slots:
+            self.ui.add_notification(L.t('msg_no_space'), UI_WARN)
+            return
+        c = available[idx]
+        ok, _ = cargo.pick_cargo(self.station.loop_index, idx)
+        if ok and getattr(self, '_visit', None):
+            self._visit['picked'] += 1
+        if ok:
+            self.ui.show_cargo_popup(
+                L.t('msg_cargo_pickup', name=f"{L.pick(c.cargo_type['name'])} ×{c.quantity}",
+                    dest=L.pick(STATION_DEFINITIONS[c.dest_index]['name']),
+                    num=c.dest_index + 1, reward=c.reward), 220)
+            self.ui.add_notification(L.t('msg_cargo_taken'), UI_OK)
 
-            if event.key == pygame.K_d:
-                delivered, reward = self.cargo_manager.deliver_cargo(station.loop_index)
-                if delivered:
-                    self.train.money += reward
-                    self.train.total_earned += reward
-                    self.train.deliveries_done += len(delivered)
-                    self.ui.add_notification(f"Delivered! +{reward}$", GREEN)
-                else:
-                    self.ui.add_notification("No cargo for this station", GRAY)
-
-        elif self.ui.station_menu_tab == 'save':
-            if event.key == pygame.K_F5:
-                self._save_game()
-
+    # ══════════════════════════════════════════
+    #  Обновление
+    # ══════════════════════════════════════════
     def update(self):
         self.frame_count += 1
-        self.day_time += 1
-        self.time_ratio = (self.day_time % DAY_CYCLE_LENGTH) / DAY_CYCLE_LENGTH
-
-        is_night = self.world.is_night(self.time_ratio)
-        in_tunnel = self.structure_manager.is_in_tunnel(self.train.x)
-        biome = self.route.get_biome_at(self.train.x)
-
-        if not self.ui.show_station_menu:
-            penalty = self.cargo_manager.get_speed_penalty()
-            self.train.update(penalty, biome)
-            self.world.update()
-            self.animal_manager.update(self.camera_x, self.train.x)
-
-        target = self.train.x - SCREEN_WIDTH // 3
-        self.camera_x += (target - self.camera_x) * 0.1
-
-        self.particles.update()
-        train_y = self.train.get_y()
-
-        if abs(self.train.speed) > 0.1 or self.train.accelerating:
-            cx, cy = self.train.get_chimney_world_pos()
-            self.particles.emit_smoke(cx, cy, abs(self.train.speed), self.train.engine_temp, is_night)
-
-        if self.train.braking and abs(self.train.speed) > 1:
-            wx, wy = self.train.get_wheel_world_pos()
-            self.particles.emit_sparks(wx, wy)
-
-        if self.train.using_coolant and self.train.coolant > 0:
-            cx, cy = self.train.get_chimney_world_pos()
-            self.particles.emit_steam(cx, cy + 10)
-
-        if self.train.overheated:
-            cx, cy = self.train.get_chimney_world_pos()
-            self.particles.emit_exhaust_fire(cx, cy + 5)
-
-        if biome == 'winter' and self.frame_count % 2 == 0:
-            self.particles.emit_snow(self.camera_x)
-        elif biome == 'desert' and self.frame_count % 3 == 0:
-            self.particles.emit_sand(self.camera_x)
-        elif biome == 'swamp' and self.frame_count % 2 == 0:
-            self.particles.emit_rain(self.camera_x)
-
-        if in_tunnel and self.frame_count % 3 == 0:
-            self.particles.emit_tunnel_dust(self.camera_x, train_y)
-
-        if self.structure_manager.is_on_bridge(self.train.x) and abs(self.train.speed) > 2:
-            if self.frame_count % 5 == 0:
-                self.particles.emit_water_splash(self.train.x, train_y)
-
-        if is_night and biome in ['forest', 'swamp'] and self.frame_count % 10 == 0:
-            self.particles.emit_fireflies(self.camera_x, train_y)
-
-        if self.frame_count % 60 == 0:
-            self.particles.clear_far(self.camera_x)
-
-        if self.frame_count % 600 == 0:
-            for i in range(LOOP_STATIONS):
-                self.cargo_manager.refresh_station(i)
-
         self.ui.update()
 
-    def draw(self, screen):
-        train_y = self.train.get_y()
-        is_night = self.world.is_night(self.time_ratio)
+        if self.paused:
+            return
+
+        dt = 1.0 / FPS
+        self.day_phase = (self.day_phase + dt / DAY_CYCLE_SECONDS) % 1.0
+        biome = self.route.get_biome_at(self.train.x)
+
+        moving_allowed = not self.ui.show_station_menu
+        if moving_allowed:
+            self.train.update(self.cargo_manager.total_weight, biome, dt)
+            self.world.update(dt)
+            self.animal_manager.update(self.camera_x, self.train.x)
+        else:
+            self.world.update(dt * 0.35)
+
+        # камера
+        target = self.train.x - SCREEN_WIDTH * 0.4
+        self.camera_x += (target - self.camera_x) * 0.09
+
+        # погода
+        self._update_weather(biome, dt)
+
+        # частицы
         in_tunnel = self.structure_manager.is_in_tunnel(self.train.x)
+        if not self.ui.show_station_menu:
+            if abs(self.train.speed) > 3 or self.train.accelerating:
+                cx, cy = self.train.get_chimney_world_pos()
+                self.particles.emit_smoke(cx, cy, self.train.speed_kmh(),
+                                          self.train.engine_temp,
+                                          self.world.is_night(self.day_phase))
+            if self.train.braking and abs(self.train.speed) > 30:
+                wx, wy = self.train.get_wheel_world_pos()
+                self.particles.emit_sparks(wx, wy)
+            if self.train.using_coolant and self.train.coolant > 0:
+                cx, cy = self.train.get_chimney_world_pos()
+                self.particles.emit_steam(cx, cy + 6)
+            if self.train.overheated:
+                cx, cy = self.train.get_chimney_world_pos()
+                self.particles.emit_exhaust_fire(cx, cy)
 
-        self.world.draw_background(screen, self.camera_x, self.time_ratio)
-        self.world.draw_objects(screen, self.camera_x, train_y, self.time_ratio)
+        if in_tunnel and self.frame_count % 4 == 0:
+            self.particles.emit_tunnel_dust(self.camera_x, RAIL_Y)
 
-        loop_num = int(self.camera_x // self.route.loop_length) if self.camera_x >= 0 else int(self.camera_x // self.route.loop_length) - 1
-        visible_structs = []
-        for lo in [-1, 0, 1]:
-            visible_structs.extend(
-                self.structure_manager.get_structures_in_range(
-                    self.camera_x - 200, self.camera_x + SCREEN_WIDTH + 200, loop_num + lo))
+        if self.structure_manager.is_on_bridge(self.train.x) and \
+                abs(self.train.speed) > 60 and self.frame_count % 6 == 0:
+            self.particles.emit_splash(self.train.x, RAIL_Y)
 
-        self.world.draw_ground(screen, self.camera_x, train_y, self.time_ratio, visible_structs)
+        if self.world.is_night(self.day_phase) and biome in ('forest', 'swamp') and \
+                self.frame_count % 14 == 0:
+            self.particles.emit_fireflies(self.camera_x, RAIL_Y)
 
-        for s in visible_structs:
+        self.particles.update(self.train.speed)
+
+        floors = self.structure_manager.weather_floors(self.camera_x)
+        self.particles.weather_update(floors)
+
+        if self.frame_count % 90 == 0:
+            self.particles.clear_world(self.camera_x)
+
+        if self.frame_count % 900 == 0:
+            positions = self.route.station_positions
+            for i in range(LOOP_STATIONS):
+                if abs(self.train.x - positions[i]) < 2600:
+                    continue
+                self.cargo_manager.refresh_station(i)
+
+        visit = getattr(self, '_visit', None)
+        if visit and abs(self.train.x - visit['x']) > 300:
+            if visit['picked'] == 0 and visit['count'] > 0:
+                self.ui.add_notification(
+                    L.t('msg_station_cargo_left', name=visit['name'], count=visit['count']),
+                    UI_WARN)
+            self._visit = None
+
+        if self.ui.show_station_menu and self.station:
+            # обновляем ссылку на станцию, если поезд уехал (не должен)
+            if not self.station.is_train_at_station(self.train.x):
+                self.ui.show_station_menu = False
+
+    def _update_weather(self, biome, dt):
+        target_kind = BIOMES[biome]['weather']
+        target_amount = {'rain': 0.85, 'snow': 1.0, 'sand': 0.75}.get(target_kind, 0.0)
+        if biome == 'forest':
+            target_amount = 0.45
+        elif biome == 'mountains':
+            target_amount = 0.8
+
+        in_tunnel = self.structure_manager.is_in_tunnel(self.train.x)
+        if in_tunnel:
+            target_amount *= 0.15
+
+        if target_kind != self.weather_kind and self.weather_amount < 0.06:
+            self.weather_kind = target_kind
+            self.weather_amount = 0.02
+        self.weather_amount += (target_amount - self.weather_amount) * 0.02
+        self.wind = math.sin(self.frame_count * 0.004) * 0.32
+        self.particles.set_weather(self.weather_kind, self.weather_amount, self.wind)
+
+    # ══════════════════════════════════════════
+    #  Отрисовка
+    # ══════════════════════════════════════════
+    def draw(self, screen):
+        ui = self.ui
+        ui.begin_frame(pygame.mouse.get_pos())
+        self.lights = []
+
+        t = self.day_phase
+        night = self.world.night_factor(t)
+        in_tunnel = self.structure_manager.is_in_tunnel(self.train.x)
+        camera = self.camera_x
+        structures = self.structure_manager.visible(camera)
+
+        self.world.draw_background(screen, camera, t)
+        self.world.draw_scenery(screen, camera, night, far=True)
+        self.world.draw_ground(screen, camera, t, structures, night)
+
+        # мосты (настил, перила)
+        for s in structures:
             if s.type == 'bridge':
-                s.draw(screen, self.camera_x, train_y, is_night, self.train.x)
+                s.draw_bridge(screen, camera, self.world.time, self.lights, night)
 
-        for s in self.route.get_all_visible_stations(self.camera_x, SCREEN_WIDTH):
-            s.draw(screen, self.camera_x, train_y, is_night)
+        self.world.draw_scenery(screen, camera, night, far=False)
+        self.world.draw_lamps(screen, camera, night, self.lights)
 
-        ground_y = train_y + 15
-        self.animal_manager.draw(screen, self.camera_x, ground_y, is_night)
+        stations = self.route.get_all_visible_stations(camera)
+        for s in stations:
+            s.draw_back(screen, camera, t, self.lights, night)
 
-        self.particles.draw(screen, self.camera_x)
+        self.animal_manager.draw(screen, camera, GROUND_Y, night)
 
-        self.train.draw(screen, self.camera_x, is_night, in_tunnel)
-
-        for s in visible_structs:
+        for s in structures:
             if s.type == 'tunnel':
-                s.draw(screen, self.camera_x, train_y, is_night, self.train.x)
+                s.draw_back(screen, camera, self.lights, night,
+                            biome=self.route.get_biome_at(s.x + s.length / 2))
 
-        if is_night:
-            overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-            overlay.fill((0, 0, 20, 30))
-            screen.blit(overlay, (0, 0))
+        self.train.draw(screen, camera, night, in_tunnel)
+        # в туннеле состав в тени — свет только от фонарей и фары
+        if in_tunnel:
+            for st in structures:
+                if st.type != 'tunnel':
+                    continue
+                tx0 = st.x - camera
+                tx1 = st.end_x - camera
+                cx0 = max(0, int(tx0) + 26)
+                cx1 = min(SCREEN_WIDTH, int(tx1) - 26)
+                if cx1 - cx0 > 2:
+                    band = pygame.Surface((cx1 - cx0, 128), pygame.SRCALPHA)
+                    band.fill((8, 8, 14, 88))
+                    screen.blit(band, (cx0, RAIL_Y - 118))
+        for s in stations:
+            s.draw_front(screen, camera, self.lights, night)
+        self.particles.draw_world(screen, camera)
 
-        self._draw_station_arrows(screen)
+        for s in structures:
+            if s.type == 'tunnel':
+                s.draw_front(screen, camera, night)
 
-        self.ui.draw_hud(screen, self.train, self.cargo_manager,
-                        self.route, self.frame_count, self.time_ratio, self.player_name)
+        self.world.draw_foreground(screen, camera, night)
 
-        if self.ui.show_station_menu and self.current_station:
-            self.ui.draw_station_menu(screen, self.train, self.current_station, self.cargo_manager)
+        # тонировка от осадков
+        wa = getattr(self, 'weather_amount', 0.0)
+        if wa > 0.03:
+            kind = getattr(self, 'weather_kind', 'clear')
+            if kind == 'rain':
+                tint, amax = (40, 54, 80), 92
+            elif kind == 'snow':
+                tint, amax = (212, 226, 246), 40
+            elif kind == 'sand':
+                tint, amax = (196, 166, 118), 52
+            else:
+                tint, amax = None, 0
+            if tint is not None:
+                self._weather_tint.fill((tint[0], tint[1], tint[2], int(amax * min(1.0, wa))))
+                screen.blit(self._weather_tint, (0, 0))
 
+        # затемнение ночью
+        if night > 0.01:
+            alpha = int(150 * night ** 0.9)
+            self._dark.fill((8, 12, 28, alpha))
+            screen.blit(self._dark, (0, 0))
+            screen.blit(self._vignette, (0, 0))
+        self.world.draw_night_sky(screen, t)
+
+        # свет: фонари, окна, фара
+        if night > 0.02 or in_tunnel:
+            for (lx, ly, radius, color, strength) in self.lights[:48]:
+                sx = lx if lx < SCREEN_WIDTH * 3 else lx
+                R.draw_glow(screen, (int(sx), int(ly)), int(radius),
+                            color, int(150 * min(1.0, strength)))
+            self.train.draw_lights(screen, camera, night, in_tunnel)
+        else:
+            self.train.draw_lights(screen, camera, night, in_tunnel)
+
+        # осадки — поверх света (ночью приглушаем)
+        self.particles.dim = 1.0 - 0.62 * night
+        self.particles.draw_weather(screen)
+
+        ui.draw_hud(screen, self)
+        if self.ui.show_station_menu and self.station:
+            ui.draw_station_menu(screen, self, self.station)
+        if self.paused:
+            ui.draw_pause_menu(screen, self)
+
+        ui.end_frame()
         pygame.display.flip()
 
-    def _draw_station_arrows(self, screen):
-        font = pygame.font.SysFont('Arial', 14, bold=True)
-
-        nr = self.route.get_next_station_ahead(self.train.x, 1)
-        if nr:
-            sx = nr.x - self.camera_x
-            if sx > SCREEN_WIDTH:
-                d = (nr.x - self.train.x) / 100
-                t = f"{nr.name} [{nr.get_display_number()}] ({d:.1f}km) >>>"
-                s = font.render(t, True, YELLOW)
-                screen.blit(s, (SCREEN_WIDTH - s.get_width() - 15, 195))
-
-        nl = self.route.get_next_station_ahead(self.train.x, -1)
-        if nl:
-            sx = nl.x - self.camera_x
-            if sx < 0:
-                d = (self.train.x - nl.x) / 100
-                t = f"<<< [{nl.get_display_number()}] {nl.name} ({d:.1f}km)"
-                s = font.render(t, True, YELLOW)
-                screen.blit(s, (15, 195))
-
+    # ══════════════════════════════════════════
     def run(self, screen, clock):
         while self.running:
-            self.handle_events()
+            result = self.handle_events()
+            if result == 'menu':
+                return 'menu'
+            if result == 'quit':
+                return 'quit'
             self.update()
             self.draw(screen)
             clock.tick(FPS)
+        return 'quit'
 
 
 def main():
     pygame.init()
-    pygame.display.set_caption("Train Simulator v2.1")
+    pygame.display.set_caption(f"{GAME_TITLE} v{VERSION}")
     screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
     clock = pygame.time.Clock()
+    pygame.key.set_repeat(320, 28)
 
-    player_name, load_name = name_input_screen(screen, clock)
-    game = Game(player_name, load_name)
-    game.run(screen, clock)
+    load_settings()
 
-    pygame.quit()
-    sys.exit()
+    while True:
+        menu = Menu()
+        result = None
+        while result is None:
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    pygame.quit()
+                    return
+                result = menu.handle_event(event)
+                if result:
+                    break
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    result = menu.handle_click(event.pos)
+                    if result:
+                        break
+            menu.update()
+            menu.draw(screen)
+            pygame.display.flip()
+            clock.tick(FPS)
+
+        if result[0] == 'quit':
+            pygame.quit()
+            return
+
+        save_settings()
+        player_name = result[1]
+        load_name = result[1] if result[0] == 'load' else None
+        game = Game(player_name, load_name)
+        outcome = game.run(screen, clock)
+        if outcome == 'quit':
+            pygame.quit()
+            return
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

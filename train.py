@@ -1,70 +1,108 @@
-"""Поезд с эвакуатором и плавной поломкой"""
-import pygame
+"""Поезд: физика в реальных единицах и детальная графика."""
 import math
+import pygame
+
 from config import *
+import resources as R
+import localization as L
+
+# ── палитра локомотива ─────────────────────────
+C_BODY = (46, 82, 142)
+C_BODY_DARK = (34, 62, 112)
+C_BOILER = (54, 62, 78)
+C_BOILER_HI = (78, 88, 108)
+C_BRASS = (228, 180, 84)
+C_RED = (152, 54, 52)
+C_DARK = (30, 34, 42)
+C_METAL = (128, 136, 148)
+C_WHEEL = (58, 60, 66)
+C_WHEEL_HUB = (176, 148, 92)
+
+_beam_cache = {}
+
+
+def _beam_surface(length, height, color, max_alpha):
+    """Конус света фары: RGB уже умножен на яркость (для аддитивного бленда)."""
+    key = (length, height, color, max_alpha)
+    surf = _beam_cache.get(key)
+    if surf is not None:
+        return surf
+    w, h = max(2, length // 2), max(2, height // 2)
+    small = pygame.Surface((w, h))
+    small.fill((0, 0, 0))
+    a0 = max_alpha / 255.0
+    for x in range(w):
+        t = x / max(1, w - 1)
+        a = (1 - t) ** 0.85 * a0
+        if a <= 0.004:
+            continue
+        half = (0.22 + 0.78 * t) * (h / 2)
+        cy = h / 2 + x * 0.11          # конус слегка наклонён к путям
+        y0 = int(max(0, cy - half))
+        y1 = int(min(h, cy + half))
+        for y in range(y0, y1):
+            dy = min(1.0, abs(y - cy) / max(1.0, half))
+            aa = a * (1 - dy) ** 1.35
+            if aa <= 0.004:
+                continue
+            small.set_at((x, y), (min(255, int(color[0] * aa)),
+                                  min(255, int(color[1] * aa)),
+                                  min(255, int(color[2] * aa))))
+    surf = pygame.transform.smoothscale(small, (length, height))
+    _beam_cache[key] = surf
+    return surf
 
 
 class TowTruck:
-    """Эвакуатор — приезжает к поезду, потом везёт на станцию"""
-
     def __init__(self):
         self.active = False
-        self.state = 'idle'  # idle, traveling_to_train, repairing, carrying_to_station
+        self.state = 'idle'
         self.x = 0
         self.target_station = None
+        self.target_train_x = 0
         self.repair_timer = 0
-        self.width = 100
-        self.height = 50
 
     def start(self, station, train_x):
-        """Начать эвакуацию — эвакуатор выезжает со станции"""
         self.active = True
         self.state = 'traveling_to_train'
-        self.x = station.x  # Стартуем со станции
+        self.x = station.x
         self.target_station = station
         self.target_train_x = train_x
 
-    def update(self, train):
+    def update(self, train, dt):
         if not self.active:
             return
-
         if self.state == 'traveling_to_train':
-            # Едем к поезду
             diff = train.x - self.x
-            if abs(diff) < 15:
+            if abs(diff) < 20:
                 self.x = train.x
                 self.state = 'repairing'
                 self.repair_timer = TOW_REPAIR_TIME
             else:
-                speed = TOW_TRAVEL_SPEED * (1 if diff > 0 else -1)
-                self.x += speed
-
+                self.x += math.copysign(TOW_TRAVEL_SPEED * dt, diff)
         elif self.state == 'repairing':
-            # Идёт починка
             self.repair_timer -= 1
             if self.repair_timer <= 0:
                 self.state = 'carrying_to_station'
                 train.broken = False
                 train.overheated = False
-                train.engine_temp = 30
-                train.fuel = max(train.fuel, 15)  # Немного топлива для начала
-
+                train.engine_temp = 34
+                train.fuel = max(train.fuel, 18)
         elif self.state == 'carrying_to_station':
-            # Везём на станцию
             target_x = self.target_station.x
             diff = target_x - self.x
-            if abs(diff) < 10:
+            if abs(diff) < 12:
                 self.x = target_x
                 train.x = target_x
                 train.speed = 0
                 self.active = False
                 self.state = 'idle'
             else:
-                speed = TOW_CARRY_SPEED * (1 if diff > 0 else -1)
-                self.x += speed
-                train.x = self.x  # Поезд едет с эвакуатором
-                train.speed = speed
-                train.wheel_angle += speed * 3
+                step = math.copysign(TOW_CARRY_SPEED * dt, diff)
+                self.x += step
+                train.x = self.x
+                train.speed = step * FPS
+                train._update_wheels(dt)
 
     def get_repair_progress(self):
         if self.state != 'repairing':
@@ -73,114 +111,93 @@ class TowTruck:
 
     def get_status_text(self):
         if self.state == 'traveling_to_train':
-            return "🚛 Эвакуатор едет к вам..."
-        elif self.state == 'repairing':
-            secs = self.repair_timer // 60
-            return f"🔧 Ремонт... {secs}с"
-        elif self.state == 'carrying_to_station':
-            return f"🚛 Буксировка → {self.target_station.name}"
+            return L.t('tow_to_train')
+        if self.state == 'repairing':
+            return L.t('tow_repairing', sec=max(0, self.repair_timer // FPS))
+        if self.state == 'carrying_to_station':
+            return L.t('tow_carrying', station=self.target_station.name)
         return ""
 
-    def draw(self, surface, camera_x, train_y, is_night):
+    def draw(self, surface, camera_x, night):
         if not self.active:
             return
-
-        screen_x = self.x - camera_x
-        if screen_x < -200 or screen_x > SCREEN_WIDTH + 200:
+        sx = self.x - camera_x
+        if sx < -260 or sx > SCREEN_WIDTH + 260:
             return
+        x = int(sx)
+        base = RAIL_Y + 4
+        body_y = base - 46
 
-        brightness = 0.6 if is_night else 1.0
-
-        def apply_br(color):
-            return tuple(int(c * brightness) for c in color)
-
-        ty = train_y - self.height + 15
-        tx = screen_x - self.width // 2
+        # мигалка
+        beat = (pygame.time.get_ticks() // 250) % 2
+        beacon = (255, 132, 64) if beat == 0 else (86, 168, 255)
 
         if self.state == 'traveling_to_train':
-            # Рисуем эвакуатор отдельно (едет к поезду)
-            # Кузов
-            pygame.draw.rect(surface, apply_br((200, 160, 50)), (tx, ty, self.width, self.height), border_radius=5)
-            pygame.draw.rect(surface, apply_br((170, 130, 30)), (tx, ty, self.width, self.height), 2, border_radius=5)
-            # Кабина
-            pygame.draw.rect(surface, apply_br((180, 140, 40)), (tx, ty - 15, 40, 15 + self.height), border_radius=4)
-            # Окно
-            pygame.draw.rect(surface, apply_br((150, 200, 240)), (tx + 5, ty - 10, 30, 20), border_radius=2)
-            # Надпись
-            font = pygame.font.SysFont('Arial', 12, bold=True)
-            text = font.render("TOW", True, apply_br(BLACK))
-            surface.blit(text, (tx + self.width // 2 - text.get_width() // 2, ty + 15))
-            # Мигалка
-            if pygame.time.get_ticks() % 500 < 250:
-                pygame.draw.circle(surface, (255, 100, 0), (tx + 20, ty - 18), 6)
-            else:
-                pygame.draw.circle(surface, (0, 100, 255), (tx + 20, ty - 18), 6)
-            # Колёса
-            for wx in [tx + 15, tx + self.width - 15]:
-                pygame.draw.circle(surface, apply_br((40, 40, 40)), (int(wx), train_y + 8), 12)
+            draw_x = x
+        else:
+            draw_x = x + 190
 
-        elif self.state == 'repairing':
-            # Рисуем эвакуатор рядом с поездом + искры ремонта
-            tx_offset = tx + self.width + 20
-            pygame.draw.rect(surface, apply_br((200, 160, 50)),
-                           (tx_offset, ty, self.width, self.height), border_radius=5)
-            pygame.draw.rect(surface, apply_br((170, 130, 30)),
-                           (tx_offset, ty, self.width, self.height), 2, border_radius=5)
-
-            font = pygame.font.SysFont('Arial', 12, bold=True)
-            text = font.render("РЕМОНТ", True, apply_br(RED))
-            surface.blit(text, (tx_offset + self.width // 2 - text.get_width() // 2, ty + 15))
-
-            # Мигалка
-            if pygame.time.get_ticks() % 300 < 150:
-                pygame.draw.circle(surface, (255, 200, 0), (tx_offset + 20, ty - 10), 6)
-
-            # Искры ремонта
-            for wx in [tx_offset + 15, tx_offset + self.width - 15]:
-                pygame.draw.circle(surface, apply_br((40, 40, 40)), (int(wx), train_y + 8), 12)
-
-            # Полоса прогресса
+        # кузов
+        pygame.draw.rect(surface, (238, 186, 62), (draw_x - 62, body_y, 124, 34),
+                         border_radius=6)
+        pygame.draw.rect(surface, (200, 150, 44), (draw_x - 62, body_y + 22, 124, 12),
+                         border_radius=4)
+        # кабина
+        pygame.draw.rect(surface, (250, 214, 96), (draw_x + 24, body_y - 22, 40, 56),
+                         border_radius=6)
+        pygame.draw.rect(surface, (120, 168, 210), (draw_x + 31, body_y - 16, 26, 22),
+                         border_radius=3)
+        # надпись
+        f = R.font(12, 'bold')
+        R.text(surface, L.t('tow_label'), draw_x - 56, body_y + 8, f, (52, 40, 18))
+        # маячок
+        pygame.draw.rect(surface, (60, 64, 74), (draw_x + 36, body_y - 30, 16, 8),
+                         border_radius=2)
+        pygame.draw.circle(surface, beacon, (draw_x + 44, body_y - 32), 6)
+        R.draw_glow(surface, (draw_x + 44, body_y - 32), 34, beacon, 90)
+        # крюк
+        pygame.draw.line(surface, (90, 94, 104), (draw_x - 62, body_y + 18),
+                         (draw_x - 90, body_y + 30), 4)
+        # колёса
+        for wx in (draw_x - 38, draw_x + 40):
+            pygame.draw.circle(surface, (32, 34, 40), (wx, base - 12), 14)
+            pygame.draw.circle(surface, (72, 76, 86), (wx, base - 12), 7)
+        # полоса прогресса ремонта
+        if self.state == 'repairing':
             prog = self.get_repair_progress()
-            bar_w = 80
-            bar_h = 10
-            bar_x = screen_x - bar_w // 2
-            bar_y = ty - 25
-            pygame.draw.rect(surface, (40, 40, 40), (bar_x, bar_y, bar_w, bar_h))
-            pygame.draw.rect(surface, GREEN, (bar_x, bar_y, int(bar_w * prog), bar_h))
-            pygame.draw.rect(surface, WHITE, (bar_x, bar_y, bar_w, bar_h), 1)
+            bar = pygame.Rect(draw_x - 50, body_y - 30, 100, 8)
+            R.draw_progress_bar(surface, bar, prog, (120, 224, 150))
 
 
 class Train:
     def __init__(self, x):
-        self.x = x
-        self.speed = 0
+        self.x = float(x)
+        self.speed = 0.0            # px/с
         self.direction = 1
+        self.facing = 1
 
-        self.fuel = MAX_FUEL
         self.max_fuel = MAX_FUEL
-
-        self.engine_temp = 20.0
+        self.fuel = MAX_FUEL
+        self.engine_temp = AMBIENT_TEMP
         self.max_engine_temp = MAX_ENGINE_TEMP
         self.overheated = False
         self.broken = False
 
-        self.coolant = MAX_COOLANT
         self.max_coolant = MAX_COOLANT
+        self.coolant = MAX_COOLANT
         self.using_coolant = False
 
         self.money = 300
-
         self.upgrades = {k: 0 for k in UPGRADES}
 
         self.accelerating = False
         self.braking = False
         self.horn_timer = 0
-        self.wheel_angle = 0
+        self.wheel_angle = 0.0
 
-        # Эвакуатор
         self.tow_truck = TowTruck()
 
-        self.distance_traveled = 0
+        self.distance_traveled = 0.0     # px
         self.deliveries_done = 0
         self.total_earned = 0
 
@@ -189,29 +206,43 @@ class Train:
         self._init_wagons()
 
         self.current_biome = 'forest'
+        self.throttle_heat = 0.0        # визуальная «тяга»
 
+    # ── состав ──────────────────────────────────
     def _init_wagons(self):
-        self.wagon_positions = []
-        for i in range(self.num_wagons):
-            offset = -(TRAIN_WIDTH + WAGON_GAP + (WAGON_WIDTH + WAGON_GAP) * i)
-            self.wagon_positions.append({'offset': offset, 'wheel_angle': 0})
+        self.wagon_positions = [{'wheel_angle': 0.0} for _ in range(self.num_wagons)]
 
     def add_wagon(self):
         if self.num_wagons < 5:
             self.num_wagons += 1
-            offset = -(TRAIN_WIDTH + WAGON_GAP + (WAGON_WIDTH + WAGON_GAP) * (self.num_wagons - 1))
-            self.wagon_positions.append({'offset': offset, 'wheel_angle': 0})
+            self.wagon_positions.append({'wheel_angle': 0.0})
 
+    def wagon_x(self, idx):
+        off = (TRAIN_WIDTH / 2 + WAGON_GAP + WAGON_WIDTH / 2 +
+               idx * (WAGON_WIDTH + WAGON_GAP))
+        return self.x - self.facing * off
+
+    # ── характеристики ──────────────────────────
     def get_y(self):
-        return SCREEN_HEIGHT - TRAIN_Y_OFFSET
+        return RAIL_Y
+
+    def speed_kmh(self):
+        return abs(self.speed) / PIXELS_PER_METER * 3.6
+
+    def signed_kmh(self):
+        return self.speed / PIXELS_PER_METER * 3.6
+
+    def distance_km(self):
+        return self.distance_traveled / PIXELS_PER_METER / 1000.0
 
     def get_max_speed(self):
-        base = MAX_SPEED * (1.0 + self.upgrades['engine'] * 0.15)
-        wagon_penalty = 1.0 - (self.num_wagons - 1) * 0.05
-        return base * wagon_penalty
+        return kmh_to_px(MAX_SPEED_KMH * (1.0 + self.upgrades['engine'] * 0.12))
+
+    def get_max_speed_kmh(self):
+        return self.get_max_speed() / PIXELS_PER_METER * 3.6
 
     def get_brake_force(self):
-        return BRAKE_FORCE * (1.0 + self.upgrades['brakes'] * 0.2)
+        return BASE_BRAKE * (1.0 + self.upgrades['brakes'] * 0.16)
 
     def get_fuel_capacity(self):
         return MAX_FUEL * (1.0 + self.upgrades['fuel_tank'] * 0.2)
@@ -220,128 +251,144 @@ class Train:
         return MAX_COOLANT * (1.0 + self.upgrades['coolant_tank'] * 0.2)
 
     def get_heat_multiplier(self):
-        return 1.0 - self.upgrades['heat_shield'] * 0.15
+        return 1.0 - self.upgrades['heat_shield'] * 0.18
 
-    def update(self, cargo_speed_penalty=1.0, biome='forest'):
+    def get_mass(self, cargo_weight=0.0):
+        return (LOCO_MASS_T + self.num_wagons * WAGON_MASS_T +
+                cargo_weight * CARGO_TON_MULT)
+
+    # ── физика ──────────────────────────────────
+    def update(self, cargo_weight, biome, dt=1.0 / 60, weather_slip=1.0):
         self.current_biome = biome
+        self.max_fuel = self.get_fuel_capacity()
+        self.max_coolant = self.get_coolant_capacity()
 
-        # Эвакуатор обновляется первым
         if self.tow_truck.active:
-            self.tow_truck.update(self)
-            self._update_wheels()
+            self.tow_truck.update(self, dt)
+            self._update_wheels(dt)
             return
 
-        # === ПОЛОМКА: плавное торможение ===
         if self.broken:
-            if abs(self.speed) > 0.01:
-                brake = BROKEN_BRAKE_FORCE
-                if self.speed > 0:
-                    self.speed = max(0, self.speed - brake)
-                else:
-                    self.speed = min(0, self.speed + brake)
+            # аварийное торможение сцеплением
+            if abs(self.speed) > 1:
+                self.speed = math.copysign(max(0.0, abs(self.speed) - 26 * dt), self.speed)
             else:
-                self.speed = 0
-
-            self.x += self.speed
-            self.distance_traveled += abs(self.speed)
-            self._update_cooling_passive(biome)
-            self._update_wheels()
+                self.speed = 0.0
+            self.x += self.speed * dt
+            self.distance_traveled += abs(self.speed) * dt
+            self._cool(dt, biome, at_rest=True)
+            self._update_wheels(dt)
             return
 
-        max_spd = self.get_max_speed() * cargo_speed_penalty
+        max_speed = self.get_max_speed()
+        mass = self.get_mass(cargo_weight)
+        accel = BASE_ACCEL * (LOCO_MASS_T / mass) * weather_slip
+        brake = self.get_brake_force() * (LOCO_MASS_T / mass) * 0.55 + self.get_brake_force() * 0.45
 
-        # Ускорение
-        if self.accelerating and self.fuel > 0 and not self.overheated:
-            self.speed += ACCELERATION * self.direction
-            fuel_mult = 1.0 + (self.num_wagons - 1) * 0.1
-            self.fuel -= FUEL_CONSUMPTION * (1 + abs(self.speed) * 0.05) * fuel_mult
+        throttle_dir = self.direction
+        moving = abs(self.speed) > 0.8
+        # «газ» против движения = торможение двигателем, а не нагрев
+        counter_throttle = moving and self.speed * throttle_dir < -0.5
+        driving = self.accelerating and self.fuel > 0 and not self.overheated
 
-            # Нагрев с учётом БИОМА
-            heat_mult = self.get_heat_multiplier()
-            biome_heat = BIOME_HEAT_MULTIPLIER.get(biome, 1.0)
-            self.engine_temp += TEMP_INCREASE_RATE * (1 + abs(self.speed) * 0.1) * heat_mult * biome_heat
-
-        # Торможение
         if self.braking:
-            brake = self.get_brake_force()
-            if self.speed > 0:
-                self.speed = max(0, self.speed - brake)
-            elif self.speed < 0:
-                self.speed = min(0, self.speed + brake)
-
-        self.speed = max(-max_spd * 0.5, min(max_spd, self.speed))
-
-        # Трение
-        if not self.accelerating:
-            if abs(self.speed) > 0.01:
-                self.speed -= FRICTION * (1 if self.speed > 0 else -1)
+            if abs(self.speed) <= brake * dt:
+                self.speed = 0.0
             else:
-                self.speed = 0
+                self.speed -= math.copysign(brake * dt, self.speed)
+            self.throttle_heat *= 0.9
+        elif driving:
+            if counter_throttle:
+                # двигатель работает в режиме торможения — нагрева нет
+                decel = self.get_brake_force() * 0.8
+                if abs(self.speed) <= decel * dt:
+                    self.speed = 0.0
+                else:
+                    self.speed -= math.copysign(decel * dt, self.speed)
+                self.throttle_heat *= 0.92
+                self.fuel = max(0.0, self.fuel - 0.05 * dt)
+            else:
+                self.speed += accel * throttle_dir * dt
+                self.throttle_heat = min(1.0, self.throttle_heat + dt * 1.6)
+                speed_ratio = min(1.0, abs(self.speed) / max(1.0, max_speed))
+                self.fuel = max(0.0, self.fuel - FUEL_BURN_PER_S *
+                                (0.55 + 0.85 * speed_ratio) * (mass / LOCO_MASS_T) * dt)
+                heat = (HEAT_RATE * (0.55 + 0.5 * speed_ratio) *
+                        self.get_heat_multiplier() *
+                        BIOME_HEAT_MULTIPLIER.get(biome, 1.0))
+                self.engine_temp += heat * dt
+        else:
+            self.throttle_heat *= 0.94
 
-        # Охлаждение с учётом БИОМА
-        self._update_cooling(biome)
+        # ограничение скорости
+        if self.speed > max_speed:
+            self.speed = max_speed
+        elif self.speed < -max_speed * 0.55:
+            self.speed = -max_speed * 0.55
 
-        # Перегрев
+        # сопротивление качению и воздуха
+        if self.speed != 0:
+            resist = (ROLL_RESISTANCE + AIR_DRAG * self.speed * self.speed) * dt
+            if abs(self.speed) <= resist:
+                self.speed = 0.0
+            else:
+                self.speed -= math.copysign(resist, self.speed)
+
+        self._cool(dt, biome, at_rest=abs(self.speed) < 2)
+
+        # перегрев
         if self.engine_temp >= self.max_engine_temp:
-            self.overheated = True
             self.engine_temp = self.max_engine_temp
+            self.overheated = True
             if not self.using_coolant:
                 self.broken = True
         elif self.engine_temp < OVERHEAT_TEMP:
             self.overheated = False
 
-        if self.fuel <= 0:
-            self.fuel = 0
+        self.fuel = max(0.0, min(self.fuel, self.max_fuel))
+        self.coolant = max(0.0, min(self.coolant, self.max_coolant))
 
-        self.max_fuel = self.get_fuel_capacity()
-        self.max_coolant = self.get_coolant_capacity()
-        self.fuel = min(self.fuel, self.max_fuel)
-        self.coolant = min(self.coolant, self.max_coolant)
-
-        self.x += self.speed
+        # движение
+        self.x += self.speed * dt
+        self.distance_traveled += abs(self.speed) * dt
+        if abs(self.speed) > 0.6:
+            self.facing = 1 if self.speed > 0 else -1
         if self.x < 0:
-            self.x = 0
-            self.speed = 0
-        self.distance_traveled += abs(self.speed)
-        self._update_wheels()
+            self.x += 10 ** 9
+        self._update_wheels(dt)
 
         if self.horn_timer > 0:
             self.horn_timer -= 1
 
-    def _update_cooling(self, biome):
-        biome_cool = BIOME_COOL_MULTIPLIER.get(biome, 1.0)
-
-        if not self.accelerating or abs(self.speed) < 0.1:
-            self.engine_temp = max(20, self.engine_temp - TEMP_DECREASE_RATE * 2 * biome_cool)
+    def _cool(self, dt, biome, at_rest):
+        cool_mult = BIOME_COOL_MULTIPLIER.get(biome, 1.0)
+        if at_rest:
+            self.engine_temp -= COOL_RATE_REST * cool_mult * dt
         else:
-            if self.engine_temp > 25:
-                self.engine_temp -= TEMP_DECREASE_RATE * 0.3 * biome_cool
+            ratio = min(1.0, abs(self.speed) / max(1.0, self.get_max_speed()))
+            self.engine_temp -= COOL_RATE_MOVING * (0.6 + 0.4 * ratio) * cool_mult * dt
 
         if self.using_coolant and self.coolant > 0:
-            self.coolant -= 0.15
-            self.engine_temp = max(20, self.engine_temp - COOLANT_EFFECT * biome_cool)
+            self.coolant = max(0.0, self.coolant - COOLANT_DRAIN_PER_S * dt)
+            self.engine_temp -= COOLANT_COOLING * dt
             if self.coolant <= 0:
-                self.coolant = 0
                 self.using_coolant = False
+        self.engine_temp = max(AMBIENT_TEMP, self.engine_temp)
 
-    def _update_cooling_passive(self, biome):
-        """Пассивное охлаждение при поломке"""
-        biome_cool = BIOME_COOL_MULTIPLIER.get(biome, 1.0)
-        self.engine_temp = max(20, self.engine_temp - TEMP_DECREASE_RATE * 1.5 * biome_cool)
+    def _update_wheels(self, dt=1.0 / 60):
+        deg = math.degrees((self.speed * dt) / WHEEL_RADIUS)
+        self.wheel_angle = (self.wheel_angle + deg) % 360
+        for w in self.wagon_positions:
+            w['wheel_angle'] = (w['wheel_angle'] + deg) % 360
 
-    def _update_wheels(self):
-        self.wheel_angle += self.speed * 3
-        for wagon in self.wagon_positions:
-            wagon['wheel_angle'] += self.speed * 3
-
+    # ── сервис ──────────────────────────────────
     def can_call_tow(self):
-        """Можно ли вызвать эвакуатор"""
         if self.tow_truck.active:
-            return False, "Эвакуатор уже в пути!"
-        if abs(self.speed) > TOW_MAX_SPEED_TO_CALL:
-            return False, f"Скорость должна быть < {TOW_MAX_SPEED_TO_CALL:.0f} км/ч!"
+            return False, L.t('msg_tow_active')
+        if self.speed_kmh() > TOW_MAX_SPEED_KMH:
+            return False, L.t('msg_tow_speed', speed=TOW_MAX_SPEED_KMH)
         if not (self.broken or self.fuel <= 0):
-            return False, "Поезд в порядке!"
+            return False, L.t('msg_tow_ok')
         return True, "OK"
 
     def request_tow(self, station):
@@ -354,7 +401,7 @@ class Train:
     def refuel(self, amount, price_per_unit):
         needed = self.max_fuel - self.fuel
         amount = min(amount, needed)
-        if amount <= 0:
+        if amount <= 0.5:
             return False, 0
         cost = max(1, int(amount * price_per_unit / 100))
         if self.money >= cost:
@@ -366,7 +413,7 @@ class Train:
     def buy_coolant(self, amount, price_per_unit):
         needed = self.max_coolant - self.coolant
         amount = min(amount, needed)
-        if amount <= 0:
+        if amount <= 0.5:
             return False, 0
         cost = max(1, int(amount * price_per_unit / 100))
         if self.money >= cost:
@@ -375,211 +422,384 @@ class Train:
             return True, cost
         return False, 0
 
-    def buy_upgrade(self, upgrade_key):
-        if upgrade_key not in UPGRADES:
+    def upgrade_price(self, key):
+        info = UPGRADES[key]
+        lvl = self.upgrades[key]
+        return int(info['base_price'] * (info['price_mult'] ** lvl))
+
+    def buy_upgrade(self, key):
+        if key not in UPGRADES:
             return False, "?"
-        info = UPGRADES[upgrade_key]
-        lvl = self.upgrades[upgrade_key]
+        info = UPGRADES[key]
+        lvl = self.upgrades[key]
         if lvl >= info['levels']:
-            return False, "Макс уровень!"
-        price = int(info['base_price'] * (info['price_mult'] ** lvl))
+            return False, L.t('msg_upgrade_max')
+        price = self.upgrade_price(key)
         if self.money >= price:
             self.money -= price
-            self.upgrades[upgrade_key] = lvl + 1
-            return True, f"{info['name']} → ур.{lvl + 1} (-{price}$)"
-        return False, f"Нужно {price}$"
+            self.upgrades[key] = lvl + 1
+            return True, L.t('msg_upgrade_bought', name=L.pick(info['name']),
+                             level=lvl + 1, price=price)
+        return False, L.t('msg_upgrade_money', price=price)
 
-    def draw(self, surface, camera_x, is_night=False, in_tunnel=False):
-        train_y = self.get_y()
-        brightness = 0.3 if in_tunnel else (0.6 if is_night else 1.0)
+    # ══════════════════════════════════════════
+    #  Отрисовка
+    # ══════════════════════════════════════════
+    def draw(self, surface, camera_x, night=0.0, in_tunnel=False):
+        self.tow_truck.draw(surface, camera_x, night)
+        # сцепки между вагонами
+        prev = self.x
+        for i in range(self.num_wagons):
+            wx = self.wagon_x(i)
+            x1 = prev - camera_x
+            x2 = wx - camera_x
+            if -300 < x2 < SCREEN_WIDTH + 300:
+                pygame.draw.line(surface, (48, 52, 62), (x1, RAIL_Y - 20),
+                                 (x2, RAIL_Y - 20), 5)
+                pygame.draw.line(surface, (86, 90, 100), (x1, RAIL_Y - 21),
+                                 (x2, RAIL_Y - 21), 2)
+            prev = wx
+        for i in range(self.num_wagons - 1, -1, -1):
+            self._draw_wagon(surface, i, camera_x, in_tunnel)
+        self._draw_locomotive(surface, camera_x, in_tunnel)
 
-        # Вагоны
-        for i, wagon in enumerate(self.wagon_positions):
-            wagon_x = self.x + wagon['offset']
-            self._draw_wagon(surface, wagon_x, train_y, camera_x,
-                           wagon['wheel_angle'], brightness, i)
+    # ── вагон ───────────────────────────────────
+    def _draw_wagon(self, surface, idx, camera_x, in_tunnel=False):
+        wx = self.wagon_x(idx) - camera_x
+        if wx < -WAGON_WIDTH - 120 or wx > SCREEN_WIDTH + WAGON_WIDTH + 120:
+            return
+        h = WAGON_HEIGHT
+        w = WAGON_WIDTH
+        x = wx - w / 2
+        bottom = RAIL_Y
+        body_top = bottom - 34 - h + 20
 
-        # Локомотив
-        self._draw_locomotive(surface, train_y, camera_x, brightness, is_night, in_tunnel)
+        colors = [(158, 106, 66), (118, 126, 146), (142, 104, 84), (96, 118, 96),
+                  (146, 88, 92)]
+        base = colors[idx % len(colors)]
+        dark = R.shade(base, 0.72)
+        light = R.shade(base, 1.14)
 
-        # Эвакуатор
-        self.tow_truck.draw(surface, camera_x, train_y, is_night)
+        # тень
+        sh = pygame.Surface((int(w + 20), 12), pygame.SRCALPHA)
+        pygame.draw.ellipse(sh, (0, 0, 0, 50), (0, 0, int(w + 20), 12))
+        surface.blit(sh, (x - 10, bottom - 4))
 
-    def _draw_wagon(self, surface, wagon_x, train_y, camera_x, wheel_angle, brightness, idx):
-        screen_x = wagon_x - camera_x
-        wx = screen_x - WAGON_WIDTH // 2
-        wy = train_y - WAGON_HEIGHT + 10
+        # рама
+        pygame.draw.rect(surface, (54, 58, 68), (x - 6, bottom - 26, w + 12, 12),
+                         border_radius=3)
+        # кузов
+        pygame.draw.rect(surface, base, (x, body_top, w, h), border_radius=5)
+        pygame.draw.rect(surface, dark, (x, body_top, w, h), 2, border_radius=5)
+        # крыша
+        pygame.draw.rect(surface, light, (x - 5, body_top - 8, w + 10, 12), border_radius=4)
+        pygame.draw.rect(surface, dark, (x - 5, body_top - 8, w + 10, 12), 1, border_radius=4)
+        # доски
+        for i in range(1, 5):
+            yy = body_top + i * (h / 5)
+            pygame.draw.line(surface, dark, (x + 2, yy), (x + w - 2, yy), 1)
+        # стойки
+        for sx in (x + 12, x + w - 12):
+            pygame.draw.rect(surface, dark, (sx - 2, body_top + 2, 4, h - 4))
+        # сдвижная дверь
+        door_w = 46
+        door_x = x + w / 2 - door_w / 2
+        pygame.draw.rect(surface, R.shade(base, 0.9), (door_x, body_top + 6, door_w, h - 14),
+                         border_radius=2)
+        pygame.draw.rect(surface, dark, (door_x, body_top + 6, door_w, h - 14), 1,
+                         border_radius=2)
+        pygame.draw.rect(surface, (176, 148, 92), (door_x + door_w / 2 - 6, body_top + h / 2,
+                                                  12, 3), border_radius=1)
+        # номер вагона
+        fnum = R.font(11, 'bold')
+        R.text(surface, "%02d" % (idx + 1), x + 15, body_top + 5, fnum,
+               R.shade(base, 1.45))
 
-        if screen_x < -WAGON_WIDTH - 50 or screen_x > SCREEN_WIDTH + WAGON_WIDTH + 50:
+        # тележки и колёса
+        for base_x in (x + 30, x + w - 30):
+            for dx in (-16, 16):
+                cx = int(base_x + dx)
+                cy = int(bottom - 10)
+                pygame.draw.circle(surface, (30, 32, 38), (cx, cy), 13)
+                pygame.draw.circle(surface, (66, 70, 80), (cx, cy), 9)
+                ang = math.radians(self.wagon_positions[idx]['wheel_angle'] + dx * 4)
+                for k in range(4):
+                    a = ang + k * math.pi / 2
+                    pygame.draw.line(surface, (150, 154, 164), (cx, cy),
+                                     (cx + math.cos(a) * 8, cy + math.sin(a) * 8), 2)
+                pygame.draw.circle(surface, (120, 124, 134), (cx, cy), 3)
+
+        # сцепки
+        for side in (-1, 1):
+            pygame.draw.rect(surface, (60, 64, 74),
+                             (x + (w if side > 0 else -8), bottom - 22, 8, 7),
+                             border_radius=2)
+
+    # ── локомотив ───────────────────────────────
+    def _draw_locomotive(self, surface, camera_x, in_tunnel=False):
+        sx = self.x - camera_x
+        if sx < -TRAIN_WIDTH - 220 or sx > SCREEN_WIDTH + TRAIN_WIDTH + 220:
             return
 
-        def br(c):
-            return tuple(int(v * brightness) for v in c)
+        W, H = TRAIN_WIDTH, TRAIN_HEIGHT
+        pad_x, pad_top = 44, 66
+        surf = pygame.Surface((W + pad_x * 2, H + pad_top + 24), pygame.SRCALPHA)
+        ox, oy = pad_x, pad_top
 
-        shadow = pygame.Surface((WAGON_WIDTH + 10, 10), pygame.SRCALPHA)
-        pygame.draw.ellipse(shadow, (0, 0, 0, int(50 * brightness)), (0, 0, WAGON_WIDTH + 10, 10))
-        surface.blit(shadow, (wx - 5, train_y + 15))
-
-        colors = [(140, 90, 60), (100, 110, 130), (130, 100, 80), (80, 100, 80), (120, 80, 80)]
-        base = colors[idx % len(colors)]
-
-        pygame.draw.rect(surface, br(base), (wx, wy, WAGON_WIDTH, WAGON_HEIGHT), border_radius=5)
-        pygame.draw.rect(surface, br(tuple(max(0, c - 30) for c in base)),
-                        (wx, wy, WAGON_WIDTH, WAGON_HEIGHT), 2, border_radius=5)
-
-        for i in range(5):
-            px = wx + 15 + i * 25
-            pygame.draw.line(surface, br(tuple(max(0, c - 15) for c in base)),
-                           (px, wy + 5), (px, wy + WAGON_HEIGHT - 5), 2)
-
-        pygame.draw.rect(surface, br((80, 70, 50)), (wx + 10, wy - 12, WAGON_WIDTH - 20, 17), border_radius=3)
-
-        for wheel_x_off in [25, WAGON_WIDTH - 25]:
-            wwx = wx + wheel_x_off
-            wwy = train_y + 8
-            pygame.draw.circle(surface, br((40, 40, 40)), (int(wwx), int(wwy)), 14)
-            pygame.draw.circle(surface, br((60, 60, 60)), (int(wwx), int(wwy)), 11)
-            for s in range(4):
-                a = math.radians(wheel_angle + s * 90)
-                pygame.draw.line(surface, br((35, 35, 35)),
-                               (int(wwx), int(wwy)),
-                               (int(wwx + math.cos(a) * 8), int(wwy + math.sin(a) * 8)), 2)
-
-        coup_x = wx + WAGON_WIDTH
-        pygame.draw.rect(surface, br((60, 60, 60)), (coup_x, train_y - 5, 15, 10))
-
-    def _draw_locomotive(self, surface, train_y, camera_x, brightness, is_night, in_tunnel):
-        screen_x = self.x - camera_x
-        tx = screen_x - TRAIN_WIDTH // 2
-        ty = train_y - TRAIN_HEIGHT
-
-        def br(c):
-            return tuple(int(v * brightness) for v in c)
-
-        # Тень
-        shadow = pygame.Surface((TRAIN_WIDTH + 20, 12), pygame.SRCALPHA)
-        pygame.draw.ellipse(shadow, (0, 0, 0, int(50 * brightness)), (0, 0, TRAIN_WIDTH + 20, 12))
-        surface.blit(shadow, (tx - 10, train_y + 12))
-
-        # Цвет корпуса
+        body_c = (46, 82, 142)
         if self.broken:
-            body_c = (110, 60, 60)
+            body_c = (120, 62, 60)
         elif self.overheated:
-            body_c = (150, 70, 65)
-        else:
-            body_c = (60, 85, 145)
+            body_c = (160, 84, 76)
+        boiler_c = (56, 62, 74)
+        brass = (226, 180, 86)
+        dark = (26, 30, 38)
 
-        body_c = br(body_c)
-        outline_c = br(tuple(max(0, c - 25) for c in body_c))
+        def rect(color, x, y, w, h, radius=0, width=0):
+            pygame.draw.rect(surf, color, (int(ox + x), int(oy + y), int(w), int(h)),
+                             width, border_radius=int(radius))
 
-        # Корпус
-        pygame.draw.rect(surface, body_c, (tx, ty, TRAIN_WIDTH, TRAIN_HEIGHT), border_radius=8)
-        pygame.draw.rect(surface, outline_c, (tx, ty, TRAIN_WIDTH, TRAIN_HEIGHT), 3, border_radius=8)
+        def circle(color, x, y, r, width=0):
+            pygame.draw.circle(surf, color, (int(ox + x), int(oy + y)), int(r), int(width))
 
-        # Полоса
-        pygame.draw.rect(surface, br((200, 180, 50)), (tx + 5, ty + TRAIN_HEIGHT // 2 - 4, TRAIN_WIDTH - 10, 7))
+        def line(color, p1, p2, width=2):
+            pygame.draw.line(surf, color, (int(ox + p1[0]), int(oy + p1[1])),
+                             (int(ox + p2[0]), int(oy + p2[1])), int(width))
 
-        # Кабина (сзади — слева)
-        cab_x = tx
-        cab_w = 60
-        cab_h = TRAIN_HEIGHT + 28
-        cab_y = ty - 28
-        pygame.draw.rect(surface, br(tuple(c - 10 for c in body_c)),
-                        (cab_x, cab_y, cab_w, cab_h), border_radius=5)
-        pygame.draw.rect(surface, outline_c, (cab_x, cab_y, cab_w, cab_h), 2, border_radius=5)
+        def poly(color, pts, width=0):
+            pygame.draw.polygon(surf, color,
+                                [(int(ox + a), int(oy + b)) for a, b in pts], int(width))
 
-        # Окно кабины
-        win = pygame.Rect(cab_x + 8, cab_y + 8, cab_w - 16, 32)
-        pygame.draw.rect(surface, br((170, 210, 245)), win, border_radius=3)
-        pygame.draw.rect(surface, br((40, 50, 80)), win, 2, border_radius=3)
+        wy = (RAIL_Y - WHEEL_RADIUS + 3) - (RAIL_Y - H)   # центр колёс, локально
 
-        # Машинист
-        pygame.draw.circle(surface, br((50, 50, 50)), (cab_x + cab_w // 2, cab_y + 20), 8)
-        pygame.draw.rect(surface, br((50, 50, 50)), (cab_x + cab_w // 2 - 5, cab_y + 27, 10, 10))
+        # ── рама ────────────────────────────────
+        rect((24, 28, 36), 2, 72, W - 4, 12, 3)
+        rect((52, 56, 68), 6, 70, W - 12, 4, 2)
 
-        # Труба (спереди — справа)
-        ch_x = tx + TRAIN_WIDTH - 50
-        ch_y = ty - 32
-        pygame.draw.rect(surface, br((55, 55, 55)), (ch_x, ch_y, 22, 37))
-        pygame.draw.rect(surface, br((75, 75, 75)), (ch_x - 4, ch_y, 30, 9), border_radius=3)
+        # ── бегунки ─────────────────────────────
+        for wx in (26, 212):
+            circle((22, 24, 30), wx, wy + 12, 13)
+            circle((74, 78, 88), wx, wy + 12, 11)
+            ang = math.radians(self.wheel_angle * 1.6)
+            for k in range(4):
+                a = ang + k * math.pi / 2
+                line((150, 154, 164), (wx, wy + 12),
+                     (wx + math.cos(a) * 9, wy + 12 + math.sin(a) * 9), 2)
+            circle((156, 130, 78), wx, wy + 12, 3)
 
-        # Котёл
-        pygame.draw.rect(surface, br(tuple(min(255, c + 15) for c in body_c)),
-                        (tx + 60, ty + 12, TRAIN_WIDTH - 70, TRAIN_HEIGHT - 28), border_radius=12)
+        # ── ведущие колёса ──────────────────────
+        drivers = [72, 122, 172]
+        crank = math.radians(self.wheel_angle)
+        for wx in drivers:
+            circle((20, 22, 28), wx, wy, WHEEL_RADIUS + 3)
+            circle((112, 54, 52), wx, wy, WHEEL_RADIUS)
+            circle((88, 42, 40), wx, wy, WHEEL_RADIUS - 5)
+            circle((132, 70, 66), wx, wy, WHEEL_RADIUS - 4, 2)
+            for k in range(8):
+                a = crank + k * math.pi / 4
+                line((160, 120, 116), (wx + math.cos(a) * 4, wy + math.sin(a) * 4),
+                     (wx + math.cos(a) * (WHEEL_RADIUS - 6),
+                      wy + math.sin(a) * (WHEEL_RADIUS - 6)), 2)
+            # противовес
+            poly((72, 36, 36), [(wx, wy),
+                                (wx + math.cos(crank + 0.5) * (WHEEL_RADIUS - 6),
+                                 wy + math.sin(crank + 0.5) * (WHEEL_RADIUS - 6)),
+                                (wx + math.cos(crank - 0.5) * (WHEEL_RADIUS - 6),
+                                 wy + math.sin(crank - 0.5) * (WHEEL_RADIUS - 6))])
+            circle((186, 150, 84), wx, wy, 6)
+            circle((70, 58, 34), wx, wy, 6, 2)
 
-        # Заклёпки
-        for i in range(6):
-            rx = tx + 75 + i * 18
-            pygame.draw.circle(surface, br(tuple(min(255, c + 30) for c in body_c)), (rx, ty + 14), 3)
+        # ── котёл ───────────────────────────────
+        rect(boiler_c, 84, 14, 122, 62, 26)
+        rect((76, 84, 98), 88, 18, 112, 16, 10)
+        rect((44, 48, 58), 84, 56, 122, 20, 10)
+        # обручи
+        for bx in (108, 144, 180):
+            rect((198, 158, 78), bx, 20, 4, 50, 2)
+        # заклёпки
+        for i in range(5):
+            circle((98, 108, 122), 100 + i * 21, 26, 2)
+        rect((36, 40, 48), 84, 74, 122, 5, 2)
+        # поручни
+        line(brass, (92, 40), (200, 40), 2)
+        line((120, 126, 140), (92, 38), (92, 44), 2)
+        line((120, 126, 140), (200, 38), (200, 44), 2)
+        # название на борту
+        R.text(surf, "botyaratrain", int(ox + 104), int(oy + 60),
+               R.font(10, 'semibold', 'display'), (132, 152, 182))
+        R.text(surf, "0.1", int(ox + 66), int(oy + 62), R.font(9, 'bold'),
+               (232, 214, 168), align='center')
 
-        # Бампер (справа)
-        bumper = [
-            (tx + TRAIN_WIDTH + 8, train_y + 5),
-            (tx + TRAIN_WIDTH + 18, train_y + 8),
-            (tx + TRAIN_WIDTH + 18, train_y - 8),
-            (tx + TRAIN_WIDTH, ty + TRAIN_HEIGHT),
-        ]
-        pygame.draw.polygon(surface, br((55, 55, 55)), bumper)
+        # ── дымовая коробка ─────────────────────
+        rect((68, 74, 86), 198, 14, 22, 62, 8)
+        circle((84, 90, 102), 212, 45, 13)
+        circle((52, 58, 70), 212, 45, 13, 2)
+        circle((150, 158, 172), 212, 40, 3)
+        line((60, 66, 78), (204, 22), (204, 68), 2)
 
-        # Колёса
-        wheel_xs = [tx + 35, tx + 80, tx + 125, tx + TRAIN_WIDTH - 35]
-        for wwx in wheel_xs:
-            wwy = train_y + 8
-            pygame.draw.circle(surface, br((45, 45, 45)), (int(wwx), int(wwy)), WHEEL_RADIUS)
-            pygame.draw.circle(surface, br((65, 65, 65)), (int(wwx), int(wwy)), WHEEL_RADIUS - 3)
-            pygame.draw.circle(surface, br((45, 45, 45)), (int(wwx), int(wwy)), WHEEL_RADIUS, 3)
-            for s in range(6):
-                a = math.radians(self.wheel_angle + s * 60)
-                sx = wwx + math.cos(a) * (WHEEL_RADIUS - 5)
-                sy = wwy + math.sin(a) * (WHEEL_RADIUS - 5)
-                pygame.draw.line(surface, br((35, 35, 35)), (int(wwx), int(wwy)), (int(sx), int(sy)), 2)
-            pygame.draw.circle(surface, br((85, 85, 85)), (int(wwx), int(wwy)), 5)
+        # ── труба ───────────────────────────────
+        poly((40, 44, 54), [(198, 16), (218, 16), (215, -14), (201, -14)])
+        rect((30, 34, 42), 195, -24, 26, 12, 3)
+        rect((54, 60, 72), 198, -14, 20, 5, 2)
+        rect((24, 28, 34), 200, -27, 16, 4, 2)
 
-        # Шатуны
-        for i in range(len(wheel_xs) - 2):
-            pygame.draw.line(surface, br((75, 75, 75)),
-                           (int(wheel_xs[i]), train_y + 18),
-                           (int(wheel_xs[i + 1]), train_y + 18), 3)
+        # ── купола ──────────────────────────────
+        pygame.draw.ellipse(surf, (70, 76, 90), (int(ox + 100), int(oy + 4), 18, 15))
+        pygame.draw.ellipse(surf, (206, 162, 74), (int(ox + 134), int(oy + 3), 30, 17))
+        pygame.draw.ellipse(surf, (150, 112, 46), (int(ox + 134), int(oy + 3), 30, 17), 2)
+        rect((150, 112, 46), 142, -3, 14, 7, 3)
+        # свисток
+        rect(brass, 116, -8, 5, 12, 2)
+        rect(brass, 113, -10, 11, 4, 2)
+        # колокол
+        pygame.draw.ellipse(surf, brass, (int(ox + 168), int(oy - 6), 14, 14))
+        rect((60, 66, 78), 170, 4, 10, 4, 2)
 
-        # Фара (справа)
-        light_on = abs(self.speed) > 0.1 or is_night
-        lc = (255, 245, 200) if light_on else (100, 100, 90)
-        lx = tx + TRAIN_WIDTH + 12
-        ly = ty + 22
-        pygame.draw.circle(surface, br(lc), (int(lx), int(ly)), 8)
-        pygame.draw.circle(surface, br((40, 40, 40)), (int(lx), int(ly)), 8, 2)
+        # ── паровая машина ──────────────────────
+        rect((86, 92, 106), 182, 54, 30, 18, 4)
+        rect((62, 66, 76), 182, 54, 30, 4, 2)
+        # крейцкопф и шток
+        rod_y = wy + math.sin(crank) * 9
+        piston_x = 196 + math.cos(crank) * 6
+        line((176, 180, 190), (drivers[-1] + math.cos(crank) * 9, rod_y),
+             (piston_x, rod_y), 4)
+        rect((150, 154, 164), 178, rod_y - 4, 14, 8, 2)
+        line((198, 202, 212), (piston_x, rod_y), (212, rod_y), 4)
+        # главный шатун
+        line((186, 190, 200),
+             (drivers[0] + math.cos(crank) * 9, wy + math.sin(crank) * 9),
+             (drivers[-1] + math.cos(crank) * 9, wy + math.sin(crank) * 9), 5)
+        line((120, 124, 134),
+             (drivers[0] + math.cos(crank) * 9, wy + math.sin(crank) * 9),
+             (drivers[-1] + math.cos(crank) * 9, wy + math.sin(crank) * 9), 1)
 
-        if light_on:
-            beam = pygame.Surface((120, 60), pygame.SRCALPHA)
-            ba = 50 if is_night else 25
-            pygame.draw.polygon(beam, (255, 255, 200, ba), [(0, 25), (120, 0), (120, 60)])
-            if self.speed >= 0:
-                surface.blit(beam, (lx, ly - 30))
-            else:
-                flipped = pygame.transform.flip(beam, True, False)
-                surface.blit(flipped, (tx - 120, ly - 30))
+        # ── кабина ──────────────────────────────
+        cab_x, cab_y, cab_w, cab_h = 0, -14, 82, 98
+        rect(body_c, cab_x, cab_y, cab_w, cab_h, 7)
+        rect(R.shade(body_c, 0.78), cab_x, cab_y, cab_w, cab_h, 7, 2)
+        # крыша
+        rect((30, 34, 42), cab_x - 8, cab_y - 12, cab_w + 14, 16, 7)
+        rect((54, 60, 70), cab_x - 8, cab_y - 12, cab_w + 14, 4, 4)
+        rect((18, 22, 30), cab_x - 8, cab_y + 2, cab_w + 14, 3, 2)
+        rect(R.shade(body_c, 0.9), cab_x + 4, cab_y + 8, cab_w - 8, 5, 2)
 
-        # Задний фонарь
-        pygame.draw.circle(surface, br(RED), (int(tx - 5), ty + TRAIN_HEIGHT - 15), 5)
+        # окно
+        win = pygame.Rect(int(ox + 11), int(oy + cab_y + 16), 42, 38)
+        pygame.draw.rect(surf, (32, 40, 56), win, border_radius=5)
+        inner = win.inflate(-4, -4)
+        pygame.draw.rect(surf, (255, 224, 166), inner, border_radius=4)
+        pygame.draw.rect(surf, (26, 32, 44), win, 2, border_radius=5)
+        pygame.draw.line(surf, (26, 32, 44), (win.centerx, win.y + 2),
+                         (win.centerx, win.bottom - 2), 1)
 
-        # Сцепка
-        if self.num_wagons > 0:
-            pygame.draw.rect(surface, br((60, 60, 60)), (tx - 20, train_y - 5, 15, 10))
+        # ── машинист за окном ───────────────────
+        dx, dy = 28, cab_y + 27
+        sil = (22, 28, 44)
+        rim = (255, 206, 142)
+        # плечи
+        pygame.draw.ellipse(surf, sil, (int(ox + dx - 9), int(oy + dy + 3), 20, 16))
+        pygame.draw.arc(surf, rim, (int(ox + dx - 9), int(oy + dy + 3), 20, 16),
+                        0.15, 1.35, 2)
+        # голова в профиль (лицом вправо)
+        circle(sil, dx + 2, dy - 7, 7)
+        pygame.draw.polygon(surf, sil, [(int(ox + dx + 9), int(oy + dy - 6)),
+                                        (int(ox + dx + 13), int(oy + dy - 4)),
+                                        (int(ox + dx + 9), int(oy + dy - 2))])
+        # фуражка
+        pygame.draw.ellipse(surf, sil, (int(ox + dx - 6), int(oy + dy - 17), 16, 8))
+        rect(sil, dx - 5, dy - 11, 16, 3, 2)
+        pygame.draw.ellipse(surf, sil, (int(ox + dx + 6), int(oy + dy - 10), 10, 4))
+        # блик по козырьку
+        line(rim, (dx - 3, dy - 15), (dx + 5, dy - 14), 1)
+        # рука на рычаге
+        pygame.draw.line(surf, sil, (int(ox + dx - 6), int(oy + dy + 9)),
+                         (int(ox + dx - 15), int(oy + dy + 17)), 5)
+        circle(sil, dx - 16, dy + 18, 3)
+        # рычаг реверса
+        line((152, 156, 166), (dx - 17, dy + 28), (dx - 22, dy + 8), 3)
+        circle(brass, dx - 22, dy + 7, 4)
+        # ── дверь и поручень ────────────────────
+        rect(R.shade(body_c, 0.88), 52, cab_y + 44, 26, 50, 3)
+        rect((24, 30, 42), 52, cab_y + 44, 26, 50, 3, 2)
+        circle(brass, 74, cab_y + 70, 3)
+        line((34, 40, 50), (84, cab_y + 8), (84, cab_y + 82), 2)
+        # ступенька
+        rect((40, 44, 52), 54, 88, 24, 5, 2)
 
-        # Гудок
+        # ── буферный брус и метельник ───────────
+        rect((128, 46, 44), W - 18, 56, 14, 30, 3)
+        rect((92, 34, 32), W - 18, 56, 14, 4, 2)
+        # метельник
+        poly((36, 40, 48), [(W - 2, 82), (W + 22, H + 8), (W + 22, H + 14), (W - 2, H + 10)])
+        for i in range(4):
+            line((60, 64, 74), (W + 1 + i * 5, 86 + i * 2.5), (W + 20, H + 12), 2)
+        line((74, 78, 88), (W - 2, 84), (W + 22, H + 10), 3)
+        rect((26, 30, 36), W, H + 6, 22, 5, 2)
+
+        # ── фара ────────────────────────────────
+        lamp_x, lamp_y = W - 12, 26
+        rect((30, 34, 42), lamp_x - 9, lamp_y - 11, 9, 22, 3)
+        circle((30, 34, 42), lamp_x, lamp_y, 11)
+        circle((255, 246, 208), lamp_x, lamp_y, 8)
+        circle((150, 120, 60), lamp_x, lamp_y, 8, 2)
+        circle((255, 255, 255), lamp_x - 2, lamp_y - 2, 3)
+
+        # ── тень ────────────────────────────────
+        sh = pygame.Surface((int(W + 44), 14), pygame.SRCALPHA)
+        pygame.draw.ellipse(sh, (0, 0, 0, 60), (0, 0, int(W + 44), 14))
+
+        if self.facing < 0:
+            surf = pygame.transform.flip(surf, True, False)
+        surface.blit(sh, (sx - W / 2 - 22, RAIL_Y + 3))
+        if in_tunnel:
+            surf.set_alpha(200)
+        surface.blit(surf, (sx - W / 2 - pad_x, (RAIL_Y - H) - pad_top))
+
+        # гудок
         if self.horn_timer > 0:
-            font = pygame.font.SysFont('Arial', 20, bold=True)
-            h_surf = font.render("♪ ТУ-ТУ!", True, YELLOW)
-            surface.blit(h_surf, (screen_x - h_surf.get_width() // 2, ty - 55))
+            f = R.font(17, 'bold', 'display')
+            txt = "ТУ-ТУ!" if L.get_language() == 'ru' else "TOOT-TOOT!"
+            R.text(surface, txt, sx, RAIL_Y - H - pad_top - 8, f, (255, 228, 140),
+                   align='center')
 
-        # Перегрев
-        if self.overheated and brightness > 0.3:
-            heat = pygame.Surface((TRAIN_WIDTH, TRAIN_HEIGHT), pygame.SRCALPHA)
-            heat.fill((255, 50, 0, 15))
-            surface.blit(heat, (tx, ty))
-
+    # ── свет ────────────────────────────────────
     def get_chimney_world_pos(self):
-        return self.x + TRAIN_WIDTH // 2 - 40, self.get_y() - TRAIN_HEIGHT - 32
+        return self.x + self.facing * 90, RAIL_Y - TRAIN_HEIGHT - 30
 
     def get_wheel_world_pos(self):
-        return self.x - TRAIN_WIDTH // 2 + 35, self.get_y() + 8
+        return self.x - self.facing * (TRAIN_WIDTH / 2 - 40), RAIL_Y + 6
+
+    def draw_lights(self, surface, camera_x, night, in_tunnel=False):
+        sx = self.x - camera_x
+        if sx < -800 or sx > SCREEN_WIDTH + 800:
+            return
+        lamp_x = sx + self.facing * (TRAIN_WIDTH / 2 + 6)
+        lamp_y = RAIL_Y - TRAIN_HEIGHT + 22
+
+        intensity = 0.35 + 0.65 * night
+        if in_tunnel:
+            intensity = max(intensity, 0.95)
+        length = int(430 + 300 * night)
+        beam = _beam_surface(length, 250, (255, 240, 196), int(112 * intensity))
+        bsurf = beam if self.facing > 0 else pygame.transform.flip(beam, True, False)
+        if self.facing > 0:
+            surface.blit(bsurf, (lamp_x, lamp_y - 125), special_flags=pygame.BLEND_RGB_ADD)
+        else:
+            surface.blit(bsurf, (lamp_x - length, lamp_y - 125),
+                         special_flags=pygame.BLEND_RGB_ADD)
+
+        R.draw_glow(surface, (int(lamp_x), int(lamp_y)), 46, (255, 246, 200),
+                    int(160 * intensity))
+        # пятно на рельсах
+        pool_x = sx + self.facing * 165
+        pool = R.glow_surface(190, (255, 236, 186), int(58 * intensity))
+        surface.blit(pool, (int(pool_x) - 190, RAIL_Y - 94), special_flags=pygame.BLEND_RGB_ADD)
+
+        # свет из окна кабины
+        cab_x = sx - self.facing * (TRAIN_WIDTH / 2 - 32)
+        R.draw_glow(surface, (int(cab_x), int(RAIL_Y - TRAIN_HEIGHT - 8)), 70,
+                    (255, 214, 150), int(60 * (0.4 + 0.6 * night)))
+        # задний фонарь
+        rear_x = sx - self.facing * (TRAIN_WIDTH / 2 + 10)
+        R.draw_glow(surface, (int(rear_x), int(RAIL_Y - 40)), 26, (255, 96, 88),
+                    int(120 * night + 40))
