@@ -6,6 +6,16 @@ from config import *
 import resources as R
 import localization as L
 
+# типы вагонов: у каждого свой силуэт и своя окраска
+WAGON_KINDS = ('boxcar', 'flatcar', 'tanker', 'hopper', 'reefer')
+WAGON_LIVERIES = {
+    'boxcar': [(158, 106, 66), (104, 126, 150), (142, 104, 84)],
+    'flatcar': [(96, 102, 114), (122, 96, 72)],
+    'tanker': [(136, 140, 146), (114, 126, 134), (152, 142, 126)],
+    'hopper': [(112, 116, 124), (130, 112, 98)],
+    'reefer': [(208, 212, 218), (198, 206, 214)],
+}
+
 # ── палитра локомотива ─────────────────────────
 C_BODY = (46, 82, 142)
 C_BODY_DARK = (34, 62, 112)
@@ -463,60 +473,51 @@ class Train:
             self._draw_wagon(surface, i, camera_x, in_tunnel)
         self._draw_locomotive(surface, camera_x, in_tunnel)
 
-    # ── вагон ───────────────────────────────────
+    # ── вагоны ──────────────────────────────────
+    def wagon_kind(self, idx):
+        return WAGON_KINDS[idx % len(WAGON_KINDS)]
+
     def _draw_wagon(self, surface, idx, camera_x, in_tunnel=False):
         wx = self.wagon_x(idx) - camera_x
         if wx < -WAGON_WIDTH - 120 or wx > SCREEN_WIDTH + WAGON_WIDTH + 120:
             return
-        h = WAGON_HEIGHT
-        w = WAGON_WIDTH
+        h, w = WAGON_HEIGHT, WAGON_WIDTH
         x = wx - w / 2
         bottom = RAIL_Y
         body_top = bottom - 34 - h + 20
 
-        colors = [(158, 106, 66), (118, 126, 146), (142, 104, 84), (96, 118, 96),
-                  (146, 88, 92)]
-        base = colors[idx % len(colors)]
-        dark = R.shade(base, 0.72)
-        light = R.shade(base, 1.14)
+        kind = self.wagon_kind(idx)
+        liveries = WAGON_LIVERIES[kind]
+        base = liveries[idx % len(liveries)]
+        dark = R.shade(base, 0.68)
+        light = R.shade(base, 1.16)
+        steel = (78, 84, 96)
 
         # тень
         sh = pygame.Surface((int(w + 20), 12), pygame.SRCALPHA)
         pygame.draw.ellipse(sh, (0, 0, 0, 50), (0, 0, int(w + 20), 12))
         surface.blit(sh, (x - 10, bottom - 4))
-
         # рама
         pygame.draw.rect(surface, (54, 58, 68), (x - 6, bottom - 26, w + 12, 12),
                          border_radius=3)
-        # кузов
-        pygame.draw.rect(surface, base, (x, body_top, w, h), border_radius=5)
-        pygame.draw.rect(surface, dark, (x, body_top, w, h), 2, border_radius=5)
-        # крыша
-        pygame.draw.rect(surface, light, (x - 5, body_top - 8, w + 10, 12), border_radius=4)
-        pygame.draw.rect(surface, dark, (x - 5, body_top - 8, w + 10, 12), 1, border_radius=4)
-        # доски
-        for i in range(1, 5):
-            yy = body_top + i * (h / 5)
-            pygame.draw.line(surface, dark, (x + 2, yy), (x + w - 2, yy), 1)
-        # стойки
-        for sx in (x + 12, x + w - 12):
-            pygame.draw.rect(surface, dark, (sx - 2, body_top + 2, 4, h - 4))
-        # сдвижная дверь
-        door_w = 46
-        door_x = x + w / 2 - door_w / 2
-        pygame.draw.rect(surface, R.shade(base, 0.9), (door_x, body_top + 6, door_w, h - 14),
+        pygame.draw.rect(surface, (72, 76, 88), (x - 6, bottom - 26, w + 12, 3),
                          border_radius=2)
-        pygame.draw.rect(surface, dark, (door_x, body_top + 6, door_w, h - 14), 1,
-                         border_radius=2)
-        pygame.draw.rect(surface, (176, 148, 92), (door_x + door_w / 2 - 6, body_top + h / 2,
-                                                  12, 3), border_radius=1)
-        # номер вагона
-        fnum = R.font(11, 'bold')
-        R.text(surface, "%02d" % (idx + 1), x + 15, body_top + 5, fnum,
-               R.shade(base, 1.45))
+
+        if kind == 'boxcar':
+            self._wagon_box(surface, x, body_top, w, h, bottom, base, dark, light, idx)
+        elif kind == 'flatcar':
+            self._wagon_flat(surface, x, body_top, w, h, bottom, base, dark, light, idx)
+        elif kind == 'tanker':
+            self._wagon_tanker(surface, x, body_top, w, h, bottom, base, dark, light, idx)
+        elif kind == 'hopper':
+            self._wagon_hopper(surface, x, body_top, w, h, bottom, base, dark, light, idx)
+        else:
+            self._wagon_reefer(surface, x, body_top, w, h, bottom, base, dark, light, idx)
 
         # тележки и колёса
         for base_x in (x + 30, x + w - 30):
+            pygame.draw.rect(surface, (48, 52, 62), (base_x - 22, bottom - 22, 44, 9),
+                             border_radius=2)
             for dx in (-16, 16):
                 cx = int(base_x + dx)
                 cy = int(bottom - 10)
@@ -534,6 +535,209 @@ class Train:
             pygame.draw.rect(surface, (60, 64, 74),
                              (x + (w if side > 0 else -8), bottom - 22, 8, 7),
                              border_radius=2)
+        # тормозная площадка и ручной тормоз
+        pygame.draw.rect(surface, (52, 56, 66), (x + w - 8, body_top - 2, 6, 20),
+                         border_radius=2)
+        pygame.draw.line(surface, (58, 62, 72), (x + w - 5, body_top - 6),
+                         (x + w - 5, body_top + 2), 2)
+        pygame.draw.circle(surface, (196, 160, 96), (int(x + w - 5), int(body_top - 9)), 4, 1)
+        pygame.draw.line(surface, (58, 62, 72), (x + w - 6, body_top - 9),
+                         (x + w - 4, body_top - 9), 1)
+        # номер
+        pygame.draw.rect(surface, (30, 34, 42), (x + 8, bottom - 25, 22, 13),
+                         border_radius=2)
+        R.text(surface, "%02d" % (idx + 1), x + 11, bottom - 24,
+               R.font(9, 'bold'), (214, 218, 228))
+
+    def _wagon_box(self, surface, x, top, w, h, bottom, base, dark, light, idx):
+        body_h = h - 6
+        pygame.draw.rect(surface, base, (x, top, w, body_h), border_radius=4)
+        pygame.draw.rect(surface, dark, (x, top, w, body_h), 2, border_radius=4)
+        # крыша с обходом
+        pygame.draw.rect(surface, light, (x - 5, top - 8, w + 10, 12), border_radius=4)
+        pygame.draw.rect(surface, dark, (x - 5, top - 8, w + 10, 12), 1, border_radius=4)
+        pygame.draw.rect(surface, R.shade(base, 1.28), (x - 2, top - 6, w + 4, 3),
+                         border_radius=2)
+        # доски
+        for i in range(1, 5):
+            yy = top + 8 + i * ((body_h - 14) / 5)
+            pygame.draw.line(surface, dark, (x + 3, yy), (x + w - 3, yy), 1)
+        # стойки
+        for sx in (x + 14, x + w - 14):
+            pygame.draw.rect(surface, dark, (sx - 2, top + 4, 4, body_h - 8))
+        # дверь
+        door_w = 44
+        door_x = x + w / 2 - door_w / 2
+        pygame.draw.rect(surface, R.shade(base, 0.88), (door_x, top + 10, door_w, body_h - 20),
+                         border_radius=2)
+        pygame.draw.rect(surface, dark, (door_x, top + 10, door_w, body_h - 20), 1,
+                         border_radius=2)
+        pygame.draw.rect(surface, (182, 152, 94),
+                         (door_x + door_w / 2 - 7, top + body_h / 2, 14, 3), border_radius=1)
+        pygame.draw.line(surface, light, (door_x + 4, top + 12),
+                         (door_x + 4, top + body_h - 12), 2)
+        # табличка владельца
+        pygame.draw.rect(surface, (28, 32, 40), (x + 8, top + 6, 30, 11), border_radius=2)
+        R.text(surface, "BTR", x + 10, top + 6, R.font(7, 'bold'), (208, 196, 168))
+
+    def _wagon_flat(self, surface, x, top, w, h, bottom, base, dark, light, idx):
+        deck_y = bottom - 44
+        # настил
+        pygame.draw.rect(surface, base, (x, deck_y, w, 14), border_radius=2)
+        pygame.draw.rect(surface, light, (x, deck_y, w, 4), border_radius=2)
+        pygame.draw.rect(surface, R.shade(base, 0.7), (x, deck_y + 10, w, 4), border_radius=2)
+        pygame.draw.rect(surface, dark, (x, deck_y, w, 14), 1, border_radius=2)
+        # бортовые стойки с поручнем
+        for sx in (x + 12, x + w - 14):
+            pygame.draw.rect(surface, dark, (sx, deck_y - 22, 5, 24), border_radius=1)
+        pygame.draw.rect(surface, R.shade(base, 0.92), (x + 10, deck_y - 24, w - 20, 4),
+                         border_radius=2)
+        pygame.draw.rect(surface, dark, (x + 10, deck_y - 24, w - 20, 4), 1, border_radius=2)
+        # груз — контейнер или ящики, стоит на настиле
+        cy = deck_y
+        if idx % 2 == 0:
+            cw, ch = 86, 44
+            cx = x + w / 2 - cw / 2
+            col = (92, 132, 160) if idx % 4 == 0 else (170, 98, 80)
+            pygame.draw.rect(surface, col, (cx, cy - ch, cw, ch), border_radius=3)
+            pygame.draw.rect(surface, R.shade(col, 0.68), (cx, cy - ch, cw, ch), 2,
+                             border_radius=3)
+            pygame.draw.rect(surface, R.shade(col, 1.18), (cx + 4, cy - ch + 4, cw - 8, 5),
+                             border_radius=2)
+            for i in range(1, 6):
+                px = cx + i * cw / 6
+                pygame.draw.line(surface, R.shade(col, 0.78), (px, cy - ch + 10),
+                                 (px, cy - 3), 1)
+            pygame.draw.rect(surface, (232, 226, 208), (cx + cw / 2 - 10, cy - ch + 12, 20, 7),
+                             border_radius=1)
+        else:
+            # штабель ящиков в два ряда
+            boxes = ((2, 36, 26, 0), (40, 32, 22, 0), (74, 30, 28, 0),
+                     (12, 30, 20, 26), (48, 34, 24, 22))
+            for bx, bw, bh, up in boxes:
+                col = (158, 122, 74) if (bx // 10) % 2 else (140, 106, 62)
+                pygame.draw.rect(surface, col, (x + 8 + bx, cy - bh - up - 2, bw, bh),
+                                 border_radius=2)
+                pygame.draw.rect(surface, R.shade(col, 0.7),
+                                 (x + 8 + bx, cy - bh - up - 2, bw, bh), 1, border_radius=2)
+                pygame.draw.line(surface, R.shade(col, 0.84),
+                                 (x + 8 + bx + 2, cy - bh / 2 - up - 2),
+                                 (x + 8 + bx + bw - 2, cy - bh / 2 - up - 2), 1)
+                pygame.draw.line(surface, R.shade(col, 1.14),
+                                 (x + 8 + bx + 2, cy - bh - up + 1),
+                                 (x + 8 + bx + bw - 2, cy - bh - up + 1), 2)
+
+    def _wagon_tanker(self, surface, x, top, w, h, bottom, base, dark, light, idx):
+        tank_top = top + 14
+        tank_h = h - 26
+        ty = tank_top
+        pygame.draw.rect(surface, base, (x + 4, ty, w - 8, tank_h), border_radius=tank_h // 2)
+        pygame.draw.rect(surface, light, (x + 8, ty + 3, w - 16, tank_h // 3),
+                         border_radius=tank_h // 3)
+        pygame.draw.rect(surface, R.shade(base, 0.74), (x + 4, ty, w - 8, tank_h), 2,
+                         border_radius=tank_h // 2)
+        pygame.draw.rect(surface, R.shade(base, 0.6), (x + 4, ty + tank_h - 8, w - 8, 8),
+                         border_radius=4)
+        # обручи
+        for hx in (x + 26, x + w / 2, x + w - 26):
+            pygame.draw.rect(surface, R.shade(base, 0.74), (hx - 3, ty - 1, 6, tank_h + 2),
+                             border_radius=2)
+            pygame.draw.rect(surface, R.shade(base, 1.1), (hx - 3, ty, 2, tank_h), 1)
+        # люк
+        pygame.draw.rect(surface, R.shade(base, 0.8), (x + w / 2 - 11, ty - 8, 22, 10),
+                         border_radius=3)
+        pygame.draw.rect(surface, R.shade(base, 1.15), (x + w / 2 - 11, ty - 8, 22, 3),
+                         border_radius=2)
+        # лестница и площадка
+        pygame.draw.rect(surface, (62, 66, 76), (x + w - 22, ty - 4, 14, 4), border_radius=1)
+        for i in range(4):
+            pygame.draw.line(surface, (62, 66, 76), (x + w - 20, ty + 6 + i * 8),
+                             (x + w - 10, ty + 6 + i * 8), 2)
+        pygame.draw.line(surface, (62, 66, 76), (x + w - 20, ty + 4), (x + w - 20, ty + 34), 2)
+        pygame.draw.line(surface, (62, 66, 76), (x + w - 10, ty + 4), (x + w - 10, ty + 34), 2)
+        # табличка «огнеопасно»
+        pygame.draw.rect(surface, (170, 78, 62), (x + 14, ty + tank_h // 2 - 7, 18, 14),
+                         border_radius=2)
+        pygame.draw.line(surface, (34, 20, 18), (x + 23, ty + tank_h // 2 - 4),
+                         (x + 23, ty + tank_h // 2 + 2), 2)
+        pygame.draw.circle(surface, (34, 20, 18), (x + 23, ty + tank_h // 2 + 5), 1)
+
+    def _wagon_hopper(self, surface, x, top, w, h, bottom, base, dark, light, idx):
+        body_top = top + 8
+        body_bottom = bottom - 30
+        inset = 16
+        poly = [(x + 2, body_top), (x + w - 2, body_top),
+                (x + w - inset, body_bottom), (x + inset, body_bottom)]
+        pygame.draw.polygon(surface, base, [(int(a), int(b)) for a, b in poly])
+        pygame.draw.polygon(surface, dark, [(int(a), int(b)) for a, b in poly], 2)
+        # рёбра
+        for i in range(1, 7):
+            t = i / 7
+            tx = x + 2 + (w - 4) * t
+            bx = x + inset + (w - inset * 2) * t
+            pygame.draw.line(surface, R.shade(base, 0.8), (tx, body_top + 4), (bx, body_bottom - 2), 2)
+            pygame.draw.line(surface, R.shade(base, 1.12), (tx + 2, body_top + 4),
+                             (bx + 2, body_bottom - 2), 1)
+        pygame.draw.rect(surface, R.shade(base, 0.72),
+                         (x + 2, body_top - 4, w - 4, 6), border_radius=2)
+        # уголь
+        rnd = ((idx * 37) % 11) / 11.0
+        heap = []
+        steps = 9
+        for i in range(steps + 1):
+            t = i / steps
+            hx = x + 6 + (w - 12) * t
+            hh = 5 + 7 * math.sin(math.pi * t) * (0.8 + 0.4 * rnd)
+            heap.append((hx, body_top - 4 - hh))
+        heap_pts = [(x + 6, body_top - 4)] + heap + [(x + w - 6, body_top - 4)]
+        pygame.draw.polygon(surface, (54, 52, 58), [(int(a), int(b)) for a, b in heap_pts])
+        pygame.draw.polygon(surface, (38, 37, 42),
+                            [(int(x + 10), int(body_top - 6)),
+                             (int(x + w / 2), int(body_top - 14)),
+                             (int(x + w - 12), int(body_top - 6))])
+        for i in range(6):
+            lx = x + 18 + i * (w - 36) / 5
+            pygame.draw.circle(surface, (30, 30, 34), (int(lx), int(body_top - 8)), 3)
+        # разгрузочные затворы
+        for vx in (x + 40, x + w - 40):
+            pygame.draw.rect(surface, R.shade(base, 0.66), (vx - 8, body_bottom - 8, 16, 8),
+                             border_radius=2)
+        # лестница
+        for i in range(3):
+            pygame.draw.line(surface, (60, 64, 74), (x + 8, body_top + 10 + i * 9),
+                             (x + 20, body_top + 10 + i * 9), 2)
+
+    def _wagon_reefer(self, surface, x, top, w, h, bottom, base, dark, light, idx):
+        body_h = h - 4
+        pygame.draw.rect(surface, base, (x, top + 2, w, body_h), border_radius=3)
+        pygame.draw.rect(surface, dark, (x, top + 2, w, body_h), 2, border_radius=3)
+        pygame.draw.rect(surface, light, (x, top + 2, w, 6), border_radius=3)
+        # вертикальные рёбра
+        for i in range(1, 9):
+            rx = x + i * w / 9
+            pygame.draw.line(surface, R.shade(base, 0.86), (rx, top + 8), (rx, top + body_h - 4), 2)
+            pygame.draw.line(surface, R.shade(base, 1.08), (rx + 2, top + 8),
+                             (rx + 2, top + body_h - 4), 1)
+        # холодильная установка
+        ux, uy, uw, uh = x + 6, top + 12, 26, 30
+        pygame.draw.rect(surface, (86, 104, 116), (ux, uy, uw, uh), border_radius=3)
+        pygame.draw.rect(surface, (56, 68, 78), (ux, uy, uw, uh), 1, border_radius=3)
+        for i in range(3):
+            pygame.draw.line(surface, (150, 172, 184), (ux + 4, uy + 7 + i * 7),
+                             (ux + uw - 4, uy + 7 + i * 7), 2)
+        pygame.draw.circle(surface, (200, 220, 230), (ux + uw - 6, uy + uh - 6), 3)
+        # дверь-задвижка
+        pygame.draw.rect(surface, R.shade(base, 0.92), (x + w - 52, top + 10, 42, body_h - 20),
+                         border_radius=2)
+        pygame.draw.rect(surface, dark, (x + w - 52, top + 10, 42, body_h - 20), 1,
+                         border_radius=2)
+        pygame.draw.rect(surface, (188, 192, 200), (x + w - 50, top + body_h // 2 - 2, 38, 4),
+                         border_radius=2)
+        # иней
+        for i in range(4):
+            pygame.draw.line(surface, (236, 244, 250),
+                             (x + 10 + i * 8, top + body_h - 6),
+                             (x + 14 + i * 8, top + body_h - 14), 1)
 
     # ── локомотив ───────────────────────────────
     def _draw_locomotive(self, surface, camera_x, in_tunnel=False):

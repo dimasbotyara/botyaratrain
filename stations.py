@@ -79,7 +79,7 @@ class Station:
             for i in range(2):
                 wx = bx + bld.get_width() * (0.34 + i * 0.3)
                 wy = by + bld.get_height() * 0.62
-                lights.append((wx, wy, 96, (255, 208, 142), 0.75 * night))
+                lights.append((wx, wy, 64, (255, 206, 138), 0.5 * night))
 
         # навес над платформой
         can_y = RAIL_Y - 132

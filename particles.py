@@ -146,7 +146,7 @@ class ParticleSystem:
             else:  # sand
                 self.weather.append(Particle(
                     x, y, random.uniform(1.0, 2.6), random.uniform(-0.3, 0.3),
-                    random.uniform(1, 2.4), (214, 190, 142), random.randint(90, 220),
+                    random.uniform(1, 2.4), (238, 216, 176), random.randint(110, 235),
                     gravity=0, drag=0.0, kind='sand',
                     alpha=random.randint(40, 110), screen_space=True))
 
@@ -290,8 +290,8 @@ class ParticleSystem:
                 self._draw_one(surface, p, p.x, p.y)
             else:
                 k = p.alpha / 160.0 * self.dim
-                col = (min(255, int(214 * k)), min(255, int(190 * k)),
-                       min(255, int(142 * k)))
+                col = (min(255, int(238 * k)), min(255, int(216 * k)),
+                       min(255, int(176 * k)))
                 ln = 6.0 + abs(p.vx) * 5.0
                 pygame.draw.line(surface, col, (p.x, p.y), (p.x - ln, p.y), 2)
 

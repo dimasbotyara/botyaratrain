@@ -7,8 +7,8 @@ from config import SAVE_DIR, VERSION
 
 def get_save_path(player_name):
     """Путь к файлу сохранения"""
-    safe_name = "".join(c for c in player_name if c.isalnum() or c in (' ', '_', '-')).strip()
-    safe_name = safe_name.replace(' ', '_')
+    safe_name = "".join(c for c in (player_name or '') if c.isalnum() or c in (' ', '_', '-')).strip()
+    safe_name = safe_name.replace(' ', '_') or "player"
     return os.path.join(SAVE_DIR, f"{safe_name}.json")
 
 
@@ -54,9 +54,12 @@ def save_game(player_name, train, cargo_manager, time_of_day):
     }
     
     path = get_save_path(player_name)
-    with open(path, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    
+    try:
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except OSError:
+        return False
+
     return True
 
 
@@ -66,10 +69,15 @@ def load_game(player_name):
     
     if not os.path.exists(path):
         return None
-    
-    with open(path, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-    
+
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+
     return data
 
 
@@ -93,7 +101,7 @@ def list_saves():
                         'money': data.get('train', {}).get('money', 0),
                         'deliveries': data.get('train', {}).get('deliveries_done', 0),
                     })
-            except:
+            except (OSError, ValueError):
                 pass
     
     return sorted(saves, key=lambda x: x['save_time'], reverse=True)

@@ -56,7 +56,7 @@ class Game:
         self.cargo_manager.max_cargo_slots = 2 + self.train.upgrades['cargo_hold']
         self.animal_manager = AnimalManager(self.route)
 
-        self.camera_x = self.train.x - SCREEN_WIDTH * 0.4
+        self.camera_x = self.train.x - SCREEN_WIDTH * self._camera_frac()
         self.running = True
         self.station = None
         self.frame_count = 0
@@ -92,45 +92,81 @@ class Game:
     # ══════════════════════════════════════════
     #  Сохранения
     # ══════════════════════════════════════════
+    def _camera_frac(self):
+        """Доля экрана слева от локомотива: длинный состав — камера шире."""
+        return min(0.86, 0.40 + 0.10 * max(0, self.train.num_wagons - 1))
+
     def _load_save(self, name):
         data = load_game(name)
         if not data:
             self.ui.show_message(L.t('msg_load_error'), RED, 120)
             return
-        td = data.get('train', {})
-        self.train.x = td.get('x', self.route.station_positions[0])
-        self.train.money = td.get('money', 300)
-        self.train.fuel = td.get('fuel', self.train.max_fuel)
-        self.train.coolant = td.get('coolant', self.train.max_coolant)
-        self.train.engine_temp = td.get('engine_temp', AMBIENT_TEMP)
-        self.train.distance_traveled = td.get('distance_traveled', 0)
-        self.train.deliveries_done = td.get('deliveries_done', 0)
-        self.train.total_earned = td.get('total_earned', 0)
-        self.train.num_wagons = td.get('num_wagons', 1)
-        for k, v in td.get('upgrades', {}).items():
-            if k in self.train.upgrades:
-                self.train.upgrades[k] = v
-        self.train._init_wagons()
-        self.train.max_fuel = self.train.get_fuel_capacity()
-        self.train.max_coolant = self.train.get_coolant_capacity()
 
-        cd = data.get('cargo', {})
-        self.cargo_manager.max_cargo_slots = cd.get('max_slots', 2)
-        self.cargo_manager.carried_cargos = []
-        for cdata in cd.get('carried', []):
-            for t in CARGO_TYPES:
-                if t.get('id') == cdata.get('type_id') or \
-                        t['name']['ru'] == cdata.get('type_name') or \
-                        t['name']['en'] == cdata.get('type_name'):
-                    c = Cargo(t, cdata['origin_index'], cdata['dest_index'],
-                              cdata['quantity'])
-                    c.reward = cdata.get('reward', c.reward)
-                    self.cargo_manager.carried_cargos.append(c)
-                    break
-        self.cargo_manager.update_weight()
+        def num(src, key, default, lo=None, hi=None):
+            try:
+                v = float(src.get(key, default))
+            except (TypeError, ValueError):
+                v = float(default)
+            if v != v:          # NaN
+                v = float(default)
+            if lo is not None:
+                v = max(lo, v)
+            if hi is not None:
+                v = min(hi, v)
+            return v
 
-        self.day_phase = data.get('time_of_day', 0.28)
-        self.camera_x = self.train.x - SCREEN_WIDTH * 0.4
+        td = data.get('train') or {}
+        try:
+            self.train.x = num(td, 'x', self.route.station_positions[0])
+            self.train.money = int(num(td, 'money', 300, 0))
+            self.train.distance_traveled = num(td, 'distance_traveled', 0, 0)
+            self.train.deliveries_done = int(num(td, 'deliveries_done', 0, 0))
+            self.train.total_earned = int(num(td, 'total_earned', 0, 0))
+            self.train.num_wagons = int(num(td, 'num_wagons', 1, 1, 5))
+            for k, v in (td.get('upgrades') or {}).items():
+                if k in self.train.upgrades:
+                    lv = int(num({'v': v}, 'v', 0, 0, UPGRADES[k]['levels']))
+                    self.train.upgrades[k] = lv
+            self.train._init_wagons()
+            self.train.max_fuel = self.train.get_fuel_capacity()
+            self.train.max_coolant = self.train.get_coolant_capacity()
+            self.train.fuel = num(td, 'fuel', self.train.max_fuel, 0, self.train.max_fuel)
+            self.train.coolant = num(td, 'coolant', self.train.max_coolant,
+                                     0, self.train.max_coolant)
+            self.train.engine_temp = num(td, 'engine_temp', AMBIENT_TEMP, 0, 200)
+            self.train.broken = self.train.engine_temp >= 100.0
+            self.train.overheated = self.train.engine_temp > 80.0
+
+            cd = data.get('cargo') or {}
+            self.cargo_manager.max_cargo_slots = int(
+                num(cd, 'max_slots', 2, 1, 2 + UPGRADES['cargo_hold']['levels']))
+            self.cargo_manager.carried_cargos = []
+            for cdata in (cd.get('carried') or []):
+                if not isinstance(cdata, dict):
+                    continue
+                ctype = None
+                for t in CARGO_TYPES:
+                    if t.get('id') == cdata.get('type_id') or \
+                            t['name']['ru'] == cdata.get('type_name') or \
+                            t['name']['en'] == cdata.get('type_name'):
+                        ctype = t
+                        break
+                if ctype is None:
+                    continue
+                origin = int(num(cdata, 'origin_index', 0, 0, LOOP_STATIONS - 1))
+                dest = int(num(cdata, 'dest_index', 0, 0, LOOP_STATIONS - 1))
+                qty = max(1, int(num(cdata, 'quantity', 1, 1, 99)))
+                c = Cargo(ctype, origin, dest, qty)
+                c.reward = int(num(cdata, 'reward', c.reward, 0))
+                self.cargo_manager.carried_cargos.append(c)
+            self.cargo_manager.update_weight()
+
+            self.day_phase = num(data, 'time_of_day', 0.28, 0.0, 0.9999)
+        except Exception:
+            self.ui.show_message(L.t('msg_load_error'), RED, 160)
+            return
+
+        self.camera_x = self.train.x - SCREEN_WIDTH * self._camera_frac()
         self.ui.show_message(L.t('msg_loaded', name=self.player_name), UI_OK, 240)
 
     def _save_game(self):
@@ -170,9 +206,12 @@ class Game:
         self.station = station
         self.ui.show_station_menu = True
         self.ui.station_menu_tab = 'main'
-        self._visit = {'x': station.x, 'name': station.name, 'picked': 0,
-                       'count': len(self.cargo_manager.available_cargos.get(
-                           station.loop_index, []))}
+        cur = getattr(self, '_visit', None)
+        if not (cur and abs(cur['x'] - station.x) < 1):
+            # новый визит: запоминаем, что было на станции
+            self._visit = {'x': station.x, 'name': station.name, 'picked': 0,
+                           'count': len(self.cargo_manager.available_cargos.get(
+                               station.loop_index, []))}
         self._deliver_cargo(station)
 
     def _deliver_cargo(self, station):
@@ -420,7 +459,7 @@ class Game:
             self.world.update(dt * 0.35)
 
         # камера
-        target = self.train.x - SCREEN_WIDTH * 0.4
+        target = self.train.x - SCREEN_WIDTH * self._camera_frac()
         self.camera_x += (target - self.camera_x) * 0.09
 
         # погода
