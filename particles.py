@@ -10,14 +10,20 @@ _circle_cache = {}
 
 
 def _circle(size, color, alpha):
+    """Круглый мягкий спрайт частицы (сглаженный, кэшируется)."""
     size = max(1, int(size))
-    key = (size, color[0], color[1], color[2], int(alpha) // 12)
+    key = (size, color[0], color[1], color[2], int(alpha) // 8)
     surf = _circle_cache.get(key)
     if surf is None:
-        a = min(255, (int(alpha) // 12) * 12)
-        surf = pygame.Surface((size * 2, size * 2), pygame.SRCALPHA)
-        pygame.draw.circle(surf, with_alpha(color, a), (size, size), size)
+        a = min(255, (int(alpha) // 8) * 8)
+        ss = 4
+        big = pygame.Surface((size * 2 * ss, size * 2 * ss), pygame.SRCALPHA)
+        pygame.draw.circle(big, with_alpha(color, a),
+                           (size * ss, size * ss), size * ss - ss // 2)
+        surf = pygame.transform.smoothscale(big, (size * 2, size * 2))
         _circle_cache[key] = surf
+        if len(_circle_cache) > 900:
+            _circle_cache.clear()
     return surf
 
 
@@ -111,9 +117,9 @@ class ParticleSystem:
             self.weather = []
             return
 
-        target = {'snow': int(260 * intensity),
-                  'rain': int(240 * intensity),
-                  'sand': int(90 * intensity)}.get(kind, 0)
+        target = {'snow': int(320 * intensity),
+                  'rain': int(380 * intensity),
+                  'sand': int(120 * intensity)}.get(kind, 0)
 
         # добираем частицы порциями, чтобы не было рывка
         add = target - len(self.weather)
@@ -124,7 +130,7 @@ class ParticleSystem:
             x = random.uniform(-40, SCREEN_WIDTH + 40)
             y = random.uniform(-60, SCREEN_HEIGHT - 100)
             if kind == 'snow':
-                flake = random.uniform(1.4, 3.4)
+                flake = random.uniform(1.8, 4.2)
                 self.weather.append(Particle(
                     x, y, random.uniform(-0.3, 0.3), random.uniform(0.6, 1.5),
                     flake, (244, 248, 255), random.randint(400, 900),
@@ -270,19 +276,22 @@ class ParticleSystem:
             self._draw_one(surface, s, s.x, s.y)
         for p in self.weather:
             if p.kind == 'rain':
-                x2 = p.x - p.vx * 0.022
-                y2 = p.y - p.vy * 0.022
+                sp = math.hypot(p.vx, p.vy) or 1.0
+                ln = 12.0 + p.vy * 1.1
+                x2 = p.x - p.vx / sp * ln
+                y2 = p.y - p.vy / sp * ln
                 k = p.alpha / 200.0
-                col = (min(255, int(170 * k)), min(255, int(200 * k)),
-                       min(255, int(238 * k)))
-                pygame.draw.line(surface, col, (p.x, p.y), (x2, y2), 1)
+                col = (min(255, int(206 * k)), min(255, int(226 * k)),
+                       min(255, int(252 * k)))
+                pygame.draw.line(surface, col, (p.x, p.y), (x2, y2), 2)
             elif p.kind == 'snow':
                 self._draw_one(surface, p, p.x, p.y)
             else:
                 k = p.alpha / 160.0
                 col = (min(255, int(214 * k)), min(255, int(190 * k)),
                        min(255, int(142 * k)))
-                pygame.draw.line(surface, col, (p.x, p.y), (p.x - p.vx * 0.06, p.y), 1)
+                ln = 6.0 + abs(p.vx) * 5.0
+                pygame.draw.line(surface, col, (p.x, p.y), (p.x - ln, p.y), 2)
 
     def _draw_one(self, surface, p, x, y):
         x, y = int(x), int(y)

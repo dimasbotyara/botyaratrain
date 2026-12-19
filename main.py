@@ -568,7 +568,7 @@ class Game:
         if wa > 0.03:
             kind = getattr(self, 'weather_kind', 'clear')
             if kind == 'rain':
-                tint, amax = (44, 58, 84), 74
+                tint, amax = (40, 54, 80), 92
             elif kind == 'snow':
                 tint, amax = (212, 226, 246), 40
             elif kind == 'sand':
