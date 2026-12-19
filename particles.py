@@ -68,6 +68,7 @@ class ParticleSystem:
         self.particles = []       # мировые частицы (дым, искры, светлячки)
         self.weather = []         # экранные частицы (дождь, снег, песок)
         self.splashes = []        # экранные брызги/рябь
+        self.dim = 1.0            # затемнение осадков ночью
         self._weather_kind = None
         self._wind = 0.0
 
@@ -271,6 +272,7 @@ class ParticleSystem:
                 self._draw_one(surface, p, sx, p.y)
 
     def draw_weather(self, surface):
+        """Осадки — в экранных координатах, поверх света."""
         # брызги снизу, капли/снег сверху
         for s in self.splashes:
             self._draw_one(surface, s, s.x, s.y)
@@ -280,14 +282,14 @@ class ParticleSystem:
                 ln = 12.0 + p.vy * 1.1
                 x2 = p.x - p.vx / sp * ln
                 y2 = p.y - p.vy / sp * ln
-                k = p.alpha / 200.0
+                k = p.alpha / 200.0 * self.dim
                 col = (min(255, int(206 * k)), min(255, int(226 * k)),
                        min(255, int(252 * k)))
                 pygame.draw.line(surface, col, (p.x, p.y), (x2, y2), 2)
             elif p.kind == 'snow':
                 self._draw_one(surface, p, p.x, p.y)
             else:
-                k = p.alpha / 160.0
+                k = p.alpha / 160.0 * self.dim
                 col = (min(255, int(214 * k)), min(255, int(190 * k)),
                        min(255, int(142 * k)))
                 ln = 6.0 + abs(p.vx) * 5.0

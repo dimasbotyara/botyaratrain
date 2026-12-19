@@ -597,7 +597,8 @@ class Game:
         else:
             self.train.draw_lights(screen, camera, night, in_tunnel)
 
-        # осадки — поверх света
+        # осадки — поверх света (ночью приглушаем)
+        self.particles.dim = 1.0 - 0.62 * night
         self.particles.draw_weather(screen)
 
         ui.draw_hud(screen, self)
