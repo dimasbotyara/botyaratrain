@@ -1,0 +1,3 @@
+# botyaratrain — зависимости
+# Игра и tools/make_screenshots.py используют только pygame.
+pygame>=2.5
