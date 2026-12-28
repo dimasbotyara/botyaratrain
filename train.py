@@ -363,8 +363,6 @@ class Train:
         self.distance_traveled += abs(self.speed) * dt
         if abs(self.speed) > 0.6:
             self.facing = 1 if self.speed > 0 else -1
-        if self.x < 0:
-            self.x += 10 ** 9
         self._update_wheels(dt)
 
         if self.horn_timer > 0:
