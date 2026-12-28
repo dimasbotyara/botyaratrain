@@ -629,7 +629,7 @@ class Game:
         # свет: фонари, окна, фара
         if night > 0.02 or in_tunnel:
             for (lx, ly, radius, color, strength) in self.lights[:48]:
-                sx = lx if lx < SCREEN_WIDTH * 3 else lx
+                sx = lx
                 R.draw_glow(screen, (int(sx), int(ly)), int(radius),
                             color, int(150 * min(1.0, strength)))
             self.train.draw_lights(screen, camera, night, in_tunnel)

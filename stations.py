@@ -204,12 +204,8 @@ class LoopRoute:
 
     # ── координаты ──────────────────────────────
     def get_loop_and_index(self, world_x):
-        if world_x >= 0:
-            loop_num = int(world_x // self.loop_length)
-            local_x = world_x % self.loop_length
-        else:
-            loop_num = int(world_x // self.loop_length) - 1
-            local_x = world_x - loop_num * self.loop_length
+        loop_num = int(world_x // self.loop_length)
+        local_x = world_x - loop_num * self.loop_length
         return loop_num, local_x
 
     def wrap(self, world_x):
