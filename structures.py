@@ -64,19 +64,20 @@ class Structure:
         pygame.draw.rect(surface, R.shade(base, light), (x0 - 24, water_top, w + 48,
                                                          SCREEN_HEIGHT - water_top))
         # мягкие горизонтальные полосы
+        step = int(14 * WORLD_SCALE)
         for i in range(6):
             y = water_top + 8 + i * 14
             amp = 2.2 + i * 0.5
             col = R.lerp_color(R.shade(base, light), (120, 186, 220), 0.12 + i * 0.05)
             pts = []
-            for xx in range(-24, w + 26, 14):
+            for xx in range(-24, w + 26, step):
                 yy = y + math.sin((xx + t * 38 + i * 40) * 0.035) * amp
                 pts.append((x0 + xx, yy))
             if len(pts) > 1:
                 pygame.draw.lines(surface, col, False, pts, 2)
 
         # блики
-        for i in range(max(2, w // 110)):
+        for i in range(max(2, w // int(110 * WORLD_SCALE))):
             bx = x0 + (i * 97 + int(t * 22)) % max(1, w - 20) + 10
             by = water_top + 12 + (i * 37) % 54
             a = 60 + 40 * math.sin(t * 3 + i)
@@ -100,7 +101,7 @@ class Structure:
         water_top = GROUND_Y + 30
 
         # опоры
-        n_pillars = max(2, int(self.length / 190) + 1)
+        n_pillars = max(2, int(self.length / (190 * WORLD_SCALE)) + 1)
         for i in range(n_pillars):
             px = x0 + int(w * i / (n_pillars - 1)) if n_pillars > 1 else x0 + w // 2
             pw = 26
@@ -122,7 +123,8 @@ class Structure:
         pygame.draw.rect(surface, (78, 60, 42), (x0 - 16, deck_top - 16, w + 32, 18), 2,
                          border_radius=3)
         # поперечные балки
-        for bx in range(x0 - 6, x0 + w + 6, 26):
+        beam_step = int(26 * WORLD_SCALE)
+        for bx in range(x0 - 6, x0 + w + 6, beam_step):
             pygame.draw.line(surface, (70, 54, 38), (bx, deck_top - 15),
                              (bx, deck_top + 1), 2)
         # продольные фермы
@@ -137,10 +139,12 @@ class Structure:
 
         # перила
         top = deck_top - 52
-        for bx in range(x0 - 12, x0 + w + 12, 44):
+        rail_step = int(44 * WORLD_SCALE)
+        for bx in range(x0 - 12, x0 + w + 12, rail_step):
             pygame.draw.rect(surface, (110, 84, 58), (bx, top, 6, deck_top - top - 14))
             # диагональная раскосица
-            pygame.draw.line(surface, (92, 70, 48), (bx + 6, top + 6), (bx + 44, deck_top - 16), 2)
+            pygame.draw.line(surface, (92, 70, 48), (bx + 6, top + 6),
+                             (bx + rail_step, deck_top - 16), 2)
         pygame.draw.rect(surface, (126, 96, 66), (x0 - 14, top, w + 28, 6), border_radius=3)
         pygame.draw.rect(surface, (100, 76, 52), (x0 - 14, top + 16, w + 28, 4))
 
@@ -266,7 +270,7 @@ class Structure:
                                                                int(by - rr * 0.25)),
                                max(2, int(rr * 0.6)))
 
-        if len(_mountain_cache) > 40:
+        if len(_mountain_cache) > 12:
             _mountain_cache.clear()
         _mountain_cache[key] = surf
         return surf
@@ -304,7 +308,7 @@ class Structure:
         pygame.draw.rect(surface, (74, 74, 78), (x0 + 26, RAIL_Y, w - 52, 2))
         pygame.draw.rect(surface, (58, 58, 60), (x0 + 26, RAIL_Y + 7, w - 52, 2))
         # огни внутри
-        for i in range(x0 + 80, x0 + w - 60, 130):
+        for i in range(x0 + 80, x0 + w - 60, int(130 * WORLD_SCALE)):
             pygame.draw.rect(surface, (52, 48, 44), (i - 4, inner_top + 10, 9, 5),
                              border_radius=2)
             pygame.draw.circle(surface, (255, 206, 128), (i, inner_top + 18), 4)

@@ -34,7 +34,7 @@ class Animal:
         self.type = animal_type
         self.biome = biome
         self.facing_right = random.choice([True, False])
-        self.vx = random.uniform(-24, 24)
+        self.vx = random.uniform(-24, 24) * WORLD_SCALE
         self.state = 'idle'
         self.frame = random.randint(0, 200)
         self.state_timer = random.randint(60, 220)
@@ -53,24 +53,29 @@ class Animal:
         self.state_timer -= 1
         dist = abs(self.x - train_x)
 
-        if dist < 430 and not self.scared:
+        # дистанции и скорости масштабируются вместе с миром:
+        # зверь убегает со скоростью ~12–22 м/с, а поезд на 150 км/ч (~42 м/с)
+        # всё равно быстро его обгоняет
+        if dist < 430 * WORLD_SCALE and not self.scared:
             self.scared = True
             self.state = 'run'
             self.state_timer = 200
             self.facing_right = self.x > train_x
-            self.vx = (1 if self.facing_right else -1) * random.uniform(70, 130)
+            self.vx = (1 if self.facing_right else -1) * \
+                random.uniform(70, 130) * WORLD_SCALE
 
         if self.state_timer <= 0 and not self.scared:
             if random.random() < 0.45:
                 self.state = 'walk'
                 self.facing_right = random.choice([True, False])
-                self.vx = (1 if self.facing_right else -1) * random.uniform(12, 34)
+                self.vx = (1 if self.facing_right else -1) * \
+                    random.uniform(12, 34) * WORLD_SCALE
             else:
                 self.state = 'idle'
                 self.vx = 0
             self.state_timer = random.randint(70, 260)
 
-        if self.scared and dist > 720:
+        if self.scared and dist > 720 * WORLD_SCALE:
             self.scared = False
             self.state = 'idle'
             self.vx = 0
@@ -295,7 +300,7 @@ class AnimalManager:
 
     def update(self, camera_x, train_x):
         self.spawn_timer += 1
-        if self.spawn_timer >= 90 and len(self.animals) < self.max_animals:
+        if self.spawn_timer >= 45 and len(self.animals) < self.max_animals:
             self.spawn_timer = 0
             self._try_spawn(camera_x)
         for a in self.animals:

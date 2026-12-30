@@ -396,32 +396,55 @@ class UI:
         strip_x = x + 18
         strip_w = w - 36
         sy = y + 30
-        seg_w = strip_w / route.num_stations
-        for i, sd in enumerate(STATION_DEFINITIONS):
-            col = R.shade(BIOMES[sd['biome']]['ground_color'], 0.9)
-            px = strip_x + i * seg_w
-            pygame.draw.rect(surface, col, (px, sy - 3, seg_w, 7))
-            # плавный переход
-            next_col = R.shade(BIOMES[STATION_DEFINITIONS[(i + 1) % route.num_stations]
-                                      ['biome']]['ground_color'], 0.9)
-            mid = px + seg_w
-            for k in range(8):
-                t = k / 8
-                cc = R.lerp_color(col, next_col, t)
-                pygame.draw.rect(surface, cc, (mid - 20 + k * 5, sy - 3, 5, 7))
 
+        # линейное отображение мировых координат на полосу (с небольшими полями,
+        # чтобы крайние точки не обрезались)
+        pad = 10
+        span = strip_w - pad * 2
+
+        def map_px(world_x):
+            return strip_x + pad + (world_x % route.loop_length) / route.loop_length * span
+
+        # фон: сегменты между реальными позициями станций
+        n = route.num_stations
+        positions = route.station_positions
+        cols = [R.shade(BIOMES[sd['biome']]['ground_color'], 0.9)
+                for sd in STATION_DEFINITIONS]
+
+        def seg_bg(px0, px1, c0, c1):
+            if px1 - px0 < 1:
+                return
+            pygame.draw.rect(surface, c0, (px0, sy - 3, px1 - px0, 7))
+            if c0 != c1:
+                # плавный переход в середине сегмента
+                mid = (px0 + px1) / 2
+                half = min(36, (px1 - px0) / 2 - 1)
+                slices = 8
+                for k in range(slices):
+                    t = k / slices
+                    cc = R.lerp_color(c0, c1, t)
+                    sl = 2 * half / slices
+                    pygame.draw.rect(surface, cc, (mid - half + k * sl, sy - 3,
+                                                   max(1, sl), 7))
+
+        # хвост кольца (от последней станции до конца полосы + начало до первой)
+        seg_bg(strip_x, map_px(positions[0]), cols[-1], cols[-1])
+        for i in range(n - 1):
+            seg_bg(map_px(positions[i]), map_px(positions[i + 1]), cols[i], cols[i + 1])
+        seg_bg(map_px(positions[-1]), strip_x + strip_w, cols[-1], cols[-1])
+
+        # точки — ровно в позициях остановок
         for i, sd in enumerate(STATION_DEFINITIONS):
-            px = strip_x + i * seg_w + seg_w / 2
+            px = map_px(positions[i])
             pygame.draw.circle(surface, (16, 21, 33), (int(px), sy), 9)
             pygame.draw.circle(surface, (222, 228, 240), (int(px), sy), 8)
-            pygame.draw.circle(surface, R.shade(BIOMES[sd['biome']]['ground_color'], 0.85),
-                               (int(px), sy), 5)
+            pygame.draw.circle(surface, cols[i], (int(px), sy), 5)
             R.text(surface, str(i + 1), px, sy + 10, R.font(9, 'semibold'),
                    UI_TEXT_DIM, align='center')
 
         # маркер поезда
         _, local_x = route.get_loop_and_index(train.x)
-        tx = strip_x + (local_x / route.loop_length) * strip_w
+        tx = map_px(local_x)
         pygame.draw.polygon(surface, (255, 120, 100),
                             [(tx, sy - 16), (tx - 6, sy - 25), (tx + 6, sy - 25)])
         pygame.draw.circle(surface, (255, 120, 100), (int(tx), sy), 4)

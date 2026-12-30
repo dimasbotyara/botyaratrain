@@ -72,7 +72,7 @@ of a sandstorm is not. 💸
 
 ## 🎯 How to play
 
-1. 🛤 **Drive** — throttle forward/back, brake, mind the speed limit (120 km/h).
+1. 🛤 **Drive** — throttle forward/back, brake, mind the speed limit (150 km/h).
 2. 📦 **Pick cargo** at a station (stop first!), deliver it to the destination
    station — the further, the richer.
 3. ⛽ **Refuel and buy coolant** at stations before the gauges run dry.

@@ -336,9 +336,10 @@ class Train:
         elif self.speed < -max_speed * 0.55:
             self.speed = -max_speed * 0.55
 
-        # сопротивление качению и воздуха
+        # сопротивление качению и воздуха (эквивалентно км/ч-за-сек, независимо от масштаба)
         if self.speed != 0:
-            resist = (ROLL_RESISTANCE + AIR_DRAG * self.speed * self.speed) * dt
+            resist = kmh_to_px(ROLL_RESISTANCE_KMH_PER_S +
+                               AIR_DRAG_KMH * self.signed_kmh() ** 2) * dt
             if abs(self.speed) <= resist:
                 self.speed = 0.0
             else:

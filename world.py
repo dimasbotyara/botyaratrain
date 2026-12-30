@@ -1,4 +1,5 @@
 """Мир: небо, параллакс, земля, декорации, фонари."""
+import bisect
 import math
 import random
 import pygame
@@ -81,14 +82,18 @@ class World:
         self.loop_length = route.loop_length
         self.time = 0.0
         self.objects = []
+        self.objects_far = []
+        self.objects_near = []
+        self._object_xs = {'far': [], 'near': []}
         self.foreground = []
         self.lamps = []
         self.clouds = []
         self.stars = []
         self.blocked = []
+        pad = int(110 * WORLD_SCALE)
         for gap, kind, offset, length in STRUCTURE_LAYOUT:
             start = 500 + gap * STATION_SPACING + offset
-            self.blocked.append((start - 110, start + length + 110))
+            self.blocked.append((start - pad, start + length + pad))
         self._generate()
 
     def _blocked(self, x):
@@ -97,8 +102,9 @@ class World:
             if a <= lx <= b:
                 return True
         # не застраиваем платформы станций
+        clear = int(250 * WORLD_SCALE)
         for st in self.route.station_positions:
-            if abs(lx - st) < 250:
+            if abs(lx - st) < clear:
                 return True
         return False
 
@@ -163,7 +169,7 @@ class World:
                     'x': lx, 'height': rnd.uniform(120, 190), 'y': GROUND_Y + 2,
                     'flip': rnd.random() < 0.5, 'far': False})
 
-        # передний план
+        # передний план (чаще мелькает мимо на высокой скорости)
         x = 0
         while x < self.loop_length:
             biome = self.route.get_biome_at(x)
@@ -171,14 +177,25 @@ class World:
                 self.foreground.append({
                     'sprite': rnd.choice(BUSHES[biome]), 'x': x,
                     'height': rnd.uniform(46, 92), 'flip': rnd.random() < 0.5})
-            x += rnd.uniform(700, 1900)
+            x += rnd.uniform(420, 1150)
+
+        # отсортированные списки для быстрого поиска видимых объектов
+        self.objects.sort(key=lambda o: o['x'])
+        for far, key in ((True, 'far'), (False, 'near')):
+            arr = [o for o in self.objects if o['far'] == far]
+            if far:
+                self.objects_far = arr
+            else:
+                self.objects_near = arr
+            self._object_xs[key] = [o['x'] for o in arr]
+        self.foreground.sort(key=lambda o: o['x'])
+        self._foreground_xs = [o['x'] for o in self.foreground]
 
         # фонари возле станций
         for i, st_x in enumerate(self.route.station_positions):
-            side_offset = 0
             k = 0
             for direction in (-1, 1):
-                pos = 140
+                pos = int(140 * WORLD_SCALE)      # за пределами платформы (~23 м)
                 while pos < LAMP_ZONE:
                     lx = (st_x + direction * pos) % self.loop_length
                     self.lamps.append({
@@ -462,15 +479,15 @@ class World:
         pygame.draw.rect(surface, R.shade(ballast, 1.12), (0, top, SCREEN_WIDTH, 3))
         pygame.draw.rect(surface, R.shade(ballast, 0.85), (0, top + 19, SCREEN_WIDTH, 3))
 
-        # шпалы (кроме мостов — там свои балки)
+        # шпалы (~1 м друг от друга — важный ориентир скорости; на мостах свои балки)
         span_ranges = [(int(s.x - camera_x), int(s.end_x - camera_x)) for s in bridges]
-        start = int(camera_x // 28) * 28
-        for wx in range(start, start + SCREEN_WIDTH + 56, 28):
+        start = int(camera_x // TIE_SPACING) * TIE_SPACING
+        for wx in range(start, start + SCREEN_WIDTH + TIE_SPACING * 2, TIE_SPACING):
             sx = wx - camera_x
             if any(a - 6 <= sx <= b + 6 for a, b in span_ranges):
                 continue
-            pygame.draw.rect(surface, (86, 62, 44), (sx, top + 5, 18, 12), border_radius=2)
-            pygame.draw.rect(surface, (104, 76, 54), (sx, top + 5, 18, 3), border_radius=2)
+            pygame.draw.rect(surface, (86, 62, 44), (sx, top + 5, 12, 12), border_radius=2)
+            pygame.draw.rect(surface, (104, 76, 54), (sx, top + 5, 12, 3), border_radius=2)
 
         # рельсы
         for (y, col) in ((RAIL_Y, (188, 190, 196)), (RAIL_Y + 9, (146, 148, 156))):
@@ -481,13 +498,26 @@ class World:
     # ══════════════════════════════════════════
     #  Декорации
     # ══════════════════════════════════════════
+    def _visible_window(self, arr, xs, camera_x, margin):
+        """Индексы объектов в локальном окне [camera_x-margin, camera_x+W+margin]."""
+        lo = (camera_x - margin) % self.loop_length
+        hi = (camera_x + SCREEN_WIDTH + margin) % self.loop_length
+        if lo <= hi:
+            return range(bisect.bisect_left(xs, lo), bisect.bisect_right(xs, hi))
+        # окно пересекает границу кольца
+        return list(range(bisect.bisect_left(xs, lo), len(arr))) + \
+            list(range(0, bisect.bisect_right(xs, hi)))
+
     def draw_scenery(self, surface, camera_x, night, far=False):
+        key = 'far' if far else 'near'
+        arr = self.objects_far if far else self.objects_near
+        xs = self._object_xs[key]
         loop_num = int(camera_x // self.loop_length)
+        idxs = self._visible_window(arr, xs, camera_x, 260)
         for lo in (-1, 0, 1):
             base = (loop_num + lo) * self.loop_length
-            for obj in self.objects:
-                if obj['far'] != far:
-                    continue
+            for i in idxs:
+                obj = arr[i]
                 sx = base + obj['x'] - camera_x
                 if sx < -260 or sx > SCREEN_WIDTH + 260:
                     continue
@@ -508,10 +538,12 @@ class World:
                 surface.blit(img, (sx - img.get_width() / 2, y - img.get_height()))
 
     def draw_foreground(self, surface, camera_x, night):
+        idxs = self._visible_window(self.foreground, self._foreground_xs, camera_x, 240)
         loop_num = int(camera_x // self.loop_length)
         for lo in (-1, 0, 1):
             base = (loop_num + lo) * self.loop_length
-            for obj in self.foreground:
+            for i in idxs:
+                obj = self.foreground[i]
                 sx = base + obj['x'] - camera_x
                 if sx < -240 or sx > SCREEN_WIDTH + 240:
                     continue
