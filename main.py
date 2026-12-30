@@ -186,7 +186,8 @@ class Game:
     #  Станции
     # ══════════════════════════════════════════
     def get_station_at_train(self):
-        for s in self.route.get_all_visible_stations(self.train.x - 400, 800):
+        margin = STATION_STOP_RADIUS + 120
+        for s in self.route.get_all_visible_stations(self.train.x - margin, margin * 2):
             if s.is_train_at_station(self.train.x):
                 return s
         return None
@@ -505,7 +506,7 @@ class Game:
         if self.frame_count % 900 == 0:
             positions = self.route.station_positions
             for i in range(LOOP_STATIONS):
-                if abs(self.train.x - positions[i]) < 2600:
+                if abs(self.train.x - positions[i]) < 2600 * WORLD_SCALE:
                     continue
                 self.cargo_manager.refresh_station(i)
 

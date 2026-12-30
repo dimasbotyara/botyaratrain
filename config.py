@@ -4,6 +4,11 @@
 пересчитываются в метры/километры через PIXELS_PER_METER.
 Скорость поезда тоже хранится в пикселях в секунду, а показывается
 в км/ч.
+
+Масштаб мира согласован с реальными размерами: 1 метр = 18 пикселей.
+При 150 км/ч поезд проходит 750 px/с (12.5 px за кадр), поэтому
+деревья, шпалы, фонари и животные действительно «пролетают» мимо,
+а 1500 м между станциями занимают честные 36 секунд.
 """
 import os
 
@@ -21,8 +26,12 @@ SCREEN_WIDTH = 1400
 SCREEN_HEIGHT = 700
 FPS = 60
 
-# Масштаб мира: 6 пикселей = 1 метр
-PIXELS_PER_METER = 6.0
+# Масштаб мира: 18 пикселей = 1 метр
+# (локомотив ~13 м, платформа ~27 м, дерево ~7–12 м, шпала ~1 м)
+PIXELS_PER_METER = 18.0
+WORLD_SCALE = PIXELS_PER_METER / 6.0     # множитель относительно исходного масштаба
+
+
 def px_to_m(px):
     return px / PIXELS_PER_METER
 
@@ -36,19 +45,22 @@ def kmh_to_px(kmh):
     return kmh / 3.6 * PIXELS_PER_METER
 
 # ──────────────────────────────────────────────
-#  Физика поезда (единицы — пиксели и секунды)
+#  Физика поезда (задаётся в км/ч, переводится в px/с)
 # ──────────────────────────────────────────────
-MAX_SPEED_KMH = 120.0
+MAX_SPEED_KMH = 150.0
 MAX_SPEED = kmh_to_px(MAX_SPEED_KMH) / FPS       # px за кадр (для совместимости)
 
-ACCEL_KMH_PER_S = 13.0                            # разгон пустого состава
+ACCEL_KMH_PER_S = 15.0                            # разгон пустого состава
 BASE_ACCEL = kmh_to_px(ACCEL_KMH_PER_S)           # px/с²
-BRAKE_KMH_PER_S = 34.0
+BRAKE_KMH_PER_S = 38.0
 BASE_BRAKE = kmh_to_px(BRAKE_KMH_PER_S)
 EMERGENCY_BRAKE_MULT = 1.45
 
-ROLL_RESISTANCE = 3.2                              # px/с² сопротивление качению
-AIR_DRAG = 0.00011                                 # px/с² на (px/с)²
+# Сопротивление задано в км/ч за секунду, чтобы физика не зависела от масштаба
+ROLL_RESISTANCE_KMH_PER_S = 2.0                    # качение
+AIR_DRAG_KMH = 0.00012                             # на (км/ч)²
+ROLL_RESISTANCE = kmh_to_px(ROLL_RESISTANCE_KMH_PER_S)
+AIR_DRAG = AIR_DRAG_KMH * (3.6 / PIXELS_PER_METER)
 GRAVITY_ASSIST = 0.0
 
 LOCO_MASS_T = 46.0
@@ -107,15 +119,17 @@ WAGON_GAP = 26
 # ──────────────────────────────────────────────
 #  Кольцевой маршрут
 # ──────────────────────────────────────────────
-STATION_SPACING = 9000       # 1.5 км между станциями
+STATION_SPACING_M = 1500.0                          # 1.5 км между станциями
+STATION_SPACING = int(STATION_SPACING_M * PIXELS_PER_METER)   # 27000 px
+STATION_STOP_RADIUS = int(260 * WORLD_SCALE)        # зона остановки ~43 м
 LOOP_STATIONS = 10
 
 # ──────────────────────────────────────────────
 #  Эвакуатор
 # ──────────────────────────────────────────────
 TOW_MAX_SPEED_KMH = 8.0
-TOW_TRAVEL_SPEED = 260.0     # px/с
-TOW_CARRY_SPEED = 190.0
+TOW_TRAVEL_SPEED = 260.0 * WORLD_SCALE     # px/с
+TOW_CARRY_SPEED = 190.0 * WORLD_SCALE
 TOW_REPAIR_TIME = 12 * FPS
 
 # ──────────────────────────────────────────────
@@ -131,7 +145,7 @@ SUNSET_END = 0.84
 # Совместимость со старым кодом — теперь это фаза суток, а не «ratio времени»
 TIME_SCALE = 1.0
 
-BIOME_TRANSITION_ZONE = 2600
+BIOME_TRANSITION_ZONE = int(2600 * WORLD_SCALE)
 
 # ──────────────────────────────────────────────
 #  Мир
@@ -139,8 +153,9 @@ BIOME_TRANSITION_ZONE = 2600
 TERRAIN_AMPLITUDE = 14
 TERRAIN_FREQUENCY = 0.002
 
-LAMP_SPACING = 250          # расстояние между фонарными столбами
-LAMP_ZONE = 3000            # фонари стоят в окрестностях станций
+TIE_SPACING = 18            # ~1 м между шпалами — мелькают на скорости
+LAMP_SPACING = int(250 * WORLD_SCALE)   # ~42 м между фонарными столбами
+LAMP_ZONE = int(3000 * WORLD_SCALE)     # фонари стоят в окрестностях станций
 
 # ──────────────────────────────────────────────
 #  Цвета интерфейса
@@ -423,7 +438,7 @@ UPGRADES = {
 #  Мосты и туннели — фиксированные места!
 #  (gap_index, type, offset_from_station, length)
 # ──────────────────────────────────────────────
-STRUCTURE_LAYOUT = [
+_BASE_STRUCTURE_LAYOUT = [
     (0, 'bridge', 1900, 900),
     (1, 'tunnel', 4400, 1150),
     (2, 'bridge', 2500, 750),
@@ -437,6 +452,10 @@ STRUCTURE_LAYOUT = [
     (8, 'tunnel', 2400, 1350),
     (8, 'bridge', 6300, 650),
     (9, 'tunnel', 4600, 1000),
+]
+STRUCTURE_LAYOUT = [
+    (gap, kind, int(offset * WORLD_SCALE), int(length * WORLD_SCALE))
+    for gap, kind, offset, length in _BASE_STRUCTURE_LAYOUT
 ]
 
 STRUCTURE_TYPES = {
