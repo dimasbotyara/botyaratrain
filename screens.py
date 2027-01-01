@@ -1,5 +1,4 @@
 """Главное меню и экраны вне игры."""
-import math
 import random
 import pygame
 
@@ -10,7 +9,7 @@ from ui import UI
 from train import Train
 from stations import LoopRoute
 from world import World
-from save_system import list_saves, delete_save
+from save_system import list_saves, delete_save_file
 
 
 class Menu:
@@ -44,9 +43,10 @@ class Menu:
         self.menu_train_x += 1.35
         self.camera_x += 1.05
         if self.frame % 5 == 0:
-            self.smoke.append({'x': self.menu_train_x + 40, 'y': 0,
+            # дым из трубы локомотива (+90 px от центра, см. Train.get_chimney_world_pos)
+            self.smoke.append({'x': self.menu_train_x + 90, 'y': 0,
                                'life': random.randint(40, 80), 'size': random.uniform(3, 7),
-                               'vx': random.uniform(-0.4, 0.2), 'vy': random.uniform(-1.2, -0.5)})
+                               'vx': random.uniform(-0.4, 0.2), 'vy': random.uniform(-0.9, -0.4)})
         for s in self.smoke:
             s['x'] += s['vx'] - 1.1
             s['y'] += s['vy']
@@ -90,7 +90,7 @@ class Menu:
                                              self.selected_save + 1)
                 elif event.key == pygame.K_DELETE and self.saves:
                     s = self.saves[self.selected_save]
-                    delete_save(s['player_name'])
+                    delete_save_file(s['filename'])
                     self.saves = list_saves()
                     self.selected_save = min(self.selected_save, max(0, len(self.saves) - 1))
                 elif event.key == pygame.K_RETURN and self.saves:
@@ -173,58 +173,22 @@ class Menu:
 
         # поезд едет по нижнему краю — поверх затемнения, чтобы не тускнел
         tx = 330 + (self.menu_train_x % (SCREEN_WIDTH + 700))
-        ty = RAIL_Y
-        self._draw_menu_train(surface, tx, ty)
+        self._draw_menu_train(surface, tx)
+        chimney_y = RAIL_Y - TRAIN_HEIGHT - 30
         for sm in self.smoke:
             x = sm['x'] + 330
             a = max(0, min(220, sm['life'] * 4))
             r = max(1, int(sm['size'] * (1 + (80 - sm['life']) / 120)))
             puff = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
             pygame.draw.circle(puff, (206, 210, 222, a), (r, r), r)
-            surface.blit(puff, (x - r, RAIL_Y - 150 - (80 - sm['life']) * 0.7))
+            surface.blit(puff, (x - r, chimney_y + sm['y'] - r))
 
-    def _draw_menu_train(self, surface, x, rail_y):
+    def _draw_menu_train(self, surface, x):
         tr = self.menu_train
         tr.x = x
         tr.wheel_angle = self.menu_train_x * 0.35
         tr.facing = 1
         tr.draw(surface, 0.0, 0.0, False)
-        if True:
-            return
-        body = (44, 82, 144)
-        # дым
-        pygame.draw.rect(surface, (52, 62, 80), (x - 110, rail_y - 96, 220, 72),
-                         border_radius=10)
-        pygame.draw.rect(surface, body, (x - 110, rail_y - 96, 220, 72),
-                         border_radius=10)
-        pygame.draw.rect(surface, (34, 60, 110), (x - 110, rail_y - 34, 220, 10))
-        # кабина
-        pygame.draw.rect(surface, body, (x - 140, rail_y - 118, 46, 94), border_radius=8)
-        pygame.draw.rect(surface, (30, 34, 44), (x - 146, rail_y - 126, 58, 12),
-                         border_radius=4)
-        pygame.draw.rect(surface, (255, 222, 164), (x - 132, rail_y - 106, 28, 26),
-                         border_radius=4)
-        pygame.draw.rect(surface, (34, 40, 54), (x - 132, rail_y - 106, 28, 26), 2,
-                         border_radius=4)
-        # котёл
-        pygame.draw.rect(surface, (58, 66, 84), (x - 66, rail_y - 88, 116, 52),
-                         border_radius=22)
-        pygame.draw.rect(surface, (78, 88, 108), (x - 58, rail_y - 84, 96, 16),
-                         border_radius=8)
-        for bx in (x - 48, x - 16, x + 16, x + 44):
-            pygame.draw.rect(surface, (226, 180, 84), (bx, rail_y - 88, 4, 52))
-        # труба
-        pygame.draw.rect(surface, (46, 52, 60), (x + 30, rail_y - 120, 16, 34))
-        pygame.draw.rect(surface, (64, 72, 84), (x + 24, rail_y - 126, 28, 9),
-                         border_radius=3)
-        # колесо
-        for wx in (x - 96, x - 40, x + 10, x + 60):
-            pygame.draw.circle(surface, (26, 28, 34), (wx, rail_y + 2), 20)
-            pygame.draw.circle(surface, (70, 74, 84), (wx, rail_y + 2), 13)
-            pygame.draw.circle(surface, (170, 142, 88), (wx, rail_y + 2), 5)
-        # фара
-        pygame.draw.circle(surface, (255, 244, 204), (x + 110, rail_y - 74), 8)
-        R.draw_glow(surface, (x + 110, rail_y - 74), 60, (255, 232, 170), 70)
 
     # ── главный экран ───────────────────────────
     def _draw_main(self, surface):

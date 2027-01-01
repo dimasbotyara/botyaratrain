@@ -330,6 +330,7 @@ class Station:
         # стеклянный зал
         glass = (154, 192, 212)
         pygame.draw.rect(surface, glass, (x0, y0, w, h - 44))
+        pts = []
         for r in range(3):
             for c in range(6):
                 px = x0 + c * (w // 6)
@@ -340,6 +341,7 @@ class Station:
                 elif night > 0.2 and rng.random() < 0.5:
                     pygame.draw.rect(surface, (240, 206, 140), (px + 2, py + 2,
                                      w // 6 - 4, (h - 44) // 3 - 4))
+                    pts.append((px + w // 12, py + (h - 44) // 6, 72))
         # переплёт
         for c in range(7):
             mx = x0 + c * (w // 6) - 2
@@ -369,7 +371,7 @@ class Station:
             pygame.draw.rect(surface, (96, 104, 118), (fx, y0 - 22, 7, 30),
                              border_radius=2)
         self._building_shadow(surface, bcx, base, w + 26)
-        return []
+        return pts
 
     # ────────────────────────────────────────────
     #  задний план станции

@@ -4,6 +4,8 @@ import os
 from datetime import datetime
 from config import SAVE_DIR, VERSION
 
+SETTINGS_FILENAME = 'settings.json'
+
 
 def get_save_path(player_name):
     """Путь к файлу сохранения"""
@@ -81,36 +83,57 @@ def load_game(player_name):
     return data
 
 
+def _is_save_data(data):
+    """Отличить файл сохранения от настроек и прочих JSON-файлов."""
+    if not isinstance(data, dict):
+        return False
+    train = data.get('train')
+    return isinstance(train, dict) and isinstance(data.get('player_name'), str) \
+        and bool(data['player_name'].strip())
+
+
 def list_saves():
     """Список всех сохранений"""
     saves = []
-    
+
     if not os.path.exists(SAVE_DIR):
         return saves
-    
+
     for filename in os.listdir(SAVE_DIR):
-        if filename.endswith('.json'):
-            path = os.path.join(SAVE_DIR, filename)
-            try:
-                with open(path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    saves.append({
-                        'filename': filename,
-                        'player_name': data.get('player_name', 'Unknown'),
-                        'save_time': data.get('save_time', ''),
-                        'money': data.get('train', {}).get('money', 0),
-                        'deliveries': data.get('train', {}).get('deliveries_done', 0),
-                    })
-            except (OSError, ValueError):
-                pass
-    
+        if not filename.endswith('.json') or filename == SETTINGS_FILENAME:
+            continue
+        path = os.path.join(SAVE_DIR, filename)
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            if not _is_save_data(data):
+                continue
+            train = data['train']
+            saves.append({
+                'filename': filename,
+                'player_name': data['player_name'],
+                'save_time': data.get('save_time', ''),
+                'money': train.get('money', 0),
+                'deliveries': train.get('deliveries_done', 0),
+            })
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+
     return sorted(saves, key=lambda x: x['save_time'], reverse=True)
 
 
-def delete_save(player_name):
-    """Удалить сохранение"""
-    path = get_save_path(player_name)
-    if os.path.exists(path):
+def delete_save_file(filename):
+    """Удалить сохранение по имени файла из list_saves()."""
+    safe = os.path.basename(filename or '')
+    if not safe.endswith('.json') or safe == SETTINGS_FILENAME:
+        return False
+    path = os.path.join(SAVE_DIR, safe)
+    if os.path.isfile(path):
         os.remove(path)
         return True
     return False
+
+
+def delete_save(player_name):
+    """Удалить сохранение по имени игрока"""
+    return delete_save_file(os.path.basename(get_save_path(player_name)))
