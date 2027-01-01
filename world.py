@@ -6,7 +6,6 @@ import pygame
 
 from config import *
 import resources as R
-import localization as L
 
 
 # ──────────────────────────────────────────────
@@ -293,8 +292,8 @@ class World:
         if night > 0.04:
             self._draw_stars(surface, night, t)
 
-        # солнце / луна
-        self._draw_celestial(surface, t, camera_x, day)
+        # солнце (луна рисуется поверх ночного затемнения в draw_night_sky)
+        self._draw_celestial(surface, t, camera_x, day, which='sun')
 
         # облака
         self._draw_clouds(surface, camera_x, t, day)
@@ -384,7 +383,6 @@ class World:
             if x > SCREEN_WIDTH + 300:
                 continue
             img = R.sprite(c['sprite'], c['h'])
-            col = (255, 255, 255) if day > 0.4 else (150, 158, 182)
             if day < 0.98:
                 img = tinted(c['sprite'], R.lerp_color((120, 132, 164), (255, 255, 255), day),
                              c['h'])

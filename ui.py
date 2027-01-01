@@ -89,7 +89,8 @@ class UI:
         hover = rect.collidepoint(self.mouse_pos) and enabled
         if hover:
             self.hovered = action
-        self._new_clickables.append((rect, action))
+        if enabled:
+            self._new_clickables.append((rect, action))
 
         base_col = (36, 46, 68) if not danger else (58, 34, 40)
         if hover:
@@ -428,10 +429,10 @@ class UI:
                                                    max(1, sl), 7))
 
         # хвост кольца (от последней станции до конца полосы + начало до первой)
-        seg_bg(strip_x, map_px(positions[0]), cols[-1], cols[-1])
+        seg_bg(strip_x, map_px(positions[0]), cols[0], cols[0])
         for i in range(n - 1):
             seg_bg(map_px(positions[i]), map_px(positions[i + 1]), cols[i], cols[i + 1])
-        seg_bg(map_px(positions[-1]), strip_x + strip_w, cols[-1], cols[-1])
+        seg_bg(map_px(positions[-1]), strip_x + strip_w, cols[-1], cols[0])
 
         # точки — ровно в позициях остановок
         for i, sd in enumerate(STATION_DEFINITIONS):

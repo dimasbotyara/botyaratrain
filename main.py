@@ -2,7 +2,6 @@
 import json
 import math
 import os
-import sys
 
 import pygame
 
@@ -17,7 +16,7 @@ from ui import UI
 from cargo import CargoManager, Cargo
 from animals import AnimalManager
 from structures import StructureManager
-from save_system import save_game, load_game, list_saves
+from save_system import save_game, load_game
 from screens import Menu
 
 SETTINGS_PATH = os.path.join(SAVE_DIR, 'settings.json')
@@ -134,8 +133,8 @@ class Game:
             self.train.coolant = num(td, 'coolant', self.train.max_coolant,
                                      0, self.train.max_coolant)
             self.train.engine_temp = num(td, 'engine_temp', AMBIENT_TEMP, 0, 200)
-            self.train.broken = self.train.engine_temp >= 100.0
-            self.train.overheated = self.train.engine_temp > 80.0
+            self.train.broken = self.train.engine_temp >= self.train.max_engine_temp
+            self.train.overheated = self.train.engine_temp >= OVERHEAT_TEMP
 
             cd = data.get('cargo') or {}
             self.cargo_manager.max_cargo_slots = int(
@@ -160,6 +159,16 @@ class Game:
                 c.reward = int(num(cdata, 'reward', c.reward, 0))
                 self.cargo_manager.carried_cargos.append(c)
             self.cargo_manager.update_weight()
+            # загруженные грузы уже забраны со станций — убрать их из доступных,
+            # иначе после загрузки их можно взять второй раз
+            for c in self.cargo_manager.carried_cargos:
+                pool = self.cargo_manager.available_cargos.get(c.origin_index, [])
+                for j, cand in enumerate(pool):
+                    if (cand.cargo_type.get('id') == c.cargo_type.get('id') and
+                            cand.dest_index == c.dest_index and
+                            cand.quantity == c.quantity):
+                        pool.pop(j)
+                        break
 
             self.day_phase = num(data, 'time_of_day', 0.28, 0.0, 0.9999)
         except Exception:
@@ -313,7 +322,7 @@ class Game:
                                                  'refuel_full', 'coolant_full'][num - 1]))
                 elif tab == 'upgrades':
                     keys = list(UPGRADES.keys())
-                    if num - 1 < len(keys):
+                    if self.station and self.station.has_upgrades and num - 1 < len(keys):
                         self._do_action(('upgrade', keys[num - 1]))
                 elif tab == 'cargo':
                     self._do_action(('pick', num - 1))
@@ -384,6 +393,9 @@ class Game:
         elif kind == 'service':
             self._service(arg)
         elif kind == 'upgrade':
+            if self.station and not self.station.has_upgrades:
+                self.ui.add_notification(L.t('st_no_workshop'), UI_DANGER)
+                return None
             ok, msg = self.train.buy_upgrade(arg)
             self.ui.add_notification(msg, UI_OK if ok else UI_DANGER)
             self.cargo_manager.max_cargo_slots = 2 + self.train.upgrades['cargo_hold']
@@ -505,8 +517,9 @@ class Game:
 
         if self.frame_count % 900 == 0:
             positions = self.route.station_positions
+            _, local_x = self.route.get_loop_and_index(self.train.x)
             for i in range(LOOP_STATIONS):
-                if abs(self.train.x - positions[i]) < 2600 * WORLD_SCALE:
+                if abs(local_x - positions[i]) < 2600 * WORLD_SCALE:
                     continue
                 self.cargo_manager.refresh_station(i)
 
@@ -535,9 +548,13 @@ class Game:
         if in_tunnel:
             target_amount *= 0.15
 
-        if target_kind != self.weather_kind and self.weather_amount < 0.06:
-            self.weather_kind = target_kind
-            self.weather_amount = 0.02
+        # сначала плавно стираем осадки предыдущего биома, затем меняем их тип
+        if target_kind != self.weather_kind:
+            if self.weather_amount < 0.06:
+                self.weather_kind = target_kind
+                self.weather_amount = 0.02
+            else:
+                target_amount = 0.0
         self.weather_amount += (target_amount - self.weather_amount) * 0.02
         self.wind = math.sin(self.frame_count * 0.004) * 0.32
         self.particles.set_weather(self.weather_kind, self.weather_amount, self.wind)
